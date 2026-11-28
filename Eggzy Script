@@ -84,10 +84,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.184-questcheck-wait",
+    BuildNote = "v1.7.185-blacklist",
     -- Shown on the Home page: every 10 tweaks = 1 on the left of the dot, the remainder on the right (33 tweaks -> 3.3).
     -- Counting starts from the last build number so far (113 -> 11.3); add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 184 },
+    Version = { Tweaks = 185 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -295,6 +295,30 @@ local Config = {
 local CurrentVillage = "Unknown"
 
 local LocalPlayer = Players.LocalPlayer
+
+-- Blacklist: a listed player who runs this hub is kicked from the game before anything else loads.
+-- It only acts on the machine that runs this script; it cannot kick anyone from a server.
+Config.Blacklist = {
+    Names    = { "tiger36789" }, -- from you; compared case-insensitively with LocalPlayer.Name
+    UserIds  = {},               -- UNKNOWN for tiger36789: add the numeric UserId here, because a name can be changed
+    Message  = "You are blacklisted from this script.",
+}
+do
+    local bl = Config.Blacklist
+    local blocked = false
+    local lname = LocalPlayer.Name:lower()
+    for _, n in ipairs(bl.Names) do
+        if lname == n:lower() then blocked = true end
+    end
+    for _, id in ipairs(bl.UserIds) do
+        if LocalPlayer.UserId == id then blocked = true end
+    end
+    if blocked then
+        print("[EggzyHub] blacklisted: " .. LocalPlayer.Name)
+        pcall(function() LocalPlayer:Kick(bl.Message) end)
+        return
+    end
+end
 local function getRoot()
     local c = LocalPlayer.Character
     return c and c:FindFirstChild("HumanoidRootPart"), c and c:FindFirstChildOfClass("Humanoid")
