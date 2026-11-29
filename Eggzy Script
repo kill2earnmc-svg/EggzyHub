@@ -1,3 +1,6 @@
+-- EggzyHubSolo.lua: the whole EggzyHub carried inside this one file, so it can queue itself after a server teleport
+-- (same idea as your auto-relog script, whose payload is a string inside itself). Run THIS file; nothing else is needed.
+getgenv().EggzyHubSourceText = [[
 -- ============================================================================
 -- EggzyHub.lua (client-side Luau) — Full Production Build (Optimized & Cleaned)
 -- Updated: Strict boundary-detection with non-overlapping Y ranges for all regions.
@@ -84,10 +87,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.187-blacklist",
+    BuildNote = "v1.7.189-spinner",
     -- Shown on the Home page: every 10 tweaks = 1 on the left of the dot, the remainder on the right (33 tweaks -> 3.3).
     -- Counting starts from the last build number so far (113 -> 11.3); add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 187 },
+    Version = { Tweaks = 189 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -299,8 +302,8 @@ local LocalPlayer = Players.LocalPlayer
 -- Blacklist: a listed player who runs this hub is kicked from the game before anything else loads.
 -- It only acts on the machine that runs this script; it cannot kick anyone from a server.
 Config.Blacklist = {
-    Names    = { "tiger36789" }, -- from you; compared case-insensitively with LocalPlayer.Name
-    UserIds  = {},               -- UNKNOWN for tiger36789: add the numeric UserId here, because a name can be changed
+    Names    = {},               -- player names to block, compared case-insensitively with LocalPlayer.Name (empty: nobody is blocked)
+    UserIds  = {},               -- numeric UserIds to block (safer than names, which can be changed)
     Message  = "You are blacklisted from this script.",
 }
 do
@@ -1539,6 +1542,7 @@ end)
 -- ===================== INPUT PANIC =====================
 local function panic()
     State.BlockBug = false
+    if State.Spinner then State.Spinner.element = false; State.Spinner.bloodline = false end
     forceReleaseInputs()
     pcall(function()
         local tb = UserInputService:GetFocusedTextBox()
@@ -6119,6 +6123,235 @@ do
     end))
 end
 
+-- ===================== SPINNER =====================
+-- Auto Element Spinner and Auto Bloodline Spinner: spin until one of the names you typed shows up in one of your slots, then stop.
+-- From your player dump: LocalPlayer.statz.spins (IntValue, your spin count) and LocalPlayer.statz.main.element1..4 / kg1..4 (StringValue, internal names
+-- like "chaos" and "dokutengoku"). UNKNOWN: the remote call that performs a spin. It was never captured, so both toggles stay GATED until Kinds.<x>.call is set
+-- (recipe: run WrenchSpy.lua, spin once by hand for the element and once for the bloodline, send me the FireServer lines).
+createNavButton("Spinner", 7, "◐")
+local spinnerPage = createPage("Spinner")
+
+Config.Spinner = {
+    SpinsName  = "spins",   -- LocalPlayer.statz.spins
+    MainName   = "main",    -- LocalPlayer.statz.main
+    Slots      = 4,         -- element1..4 / kg1..4 exist in your dump
+    KeepSpins  = 0,         -- stop when the spin count is at or below this
+    Pause      = 1.0,       -- seconds between spins (uncalibrated)
+    ResultWait = 5,         -- seconds to wait for the spin count to drop after a call (uncalibrated)
+    MaxFails   = 3,         -- spins in a row that did not change the spin count before it stops
+    Kinds = {
+        -- call = { remote = "<name under LocalPlayer>", args = { ... } }  (args may also be a function returning the table); nil = not captured yet
+        element   = { label = "Element Spinner",   prefix = "element", call = nil, targets = {}, status = "idle" },
+        bloodline = { label = "Bloodline Spinner", prefix = "kg",      call = nil, targets = {}, status = "idle" },
+    },
+}
+State.Spinner = { element = false, bloodline = false }
+T3.spinRun = { element = 0, bloodline = 0 }
+
+function T3.spinNormalize(s)
+    return (tostring(s):lower():gsub("[^%w]", ""))
+end
+
+function T3.spinParseTargets(kind, text)
+    kind.targets = {}
+    for word in tostring(text):gmatch("[^,;\n]+") do
+        local n = T3.spinNormalize(word)
+        if n ~= "" then kind.targets[n] = true end
+    end
+end
+
+function T3.spinTargetCount(kind)
+    local c = 0
+    for _ in pairs(kind.targets) do c += 1 end
+    return c
+end
+
+function T3.spinReadSlots(kind)
+    local S = Config.Spinner
+    local statz = LocalPlayer:FindFirstChild("statz")
+    local main = statz and statz:FindFirstChild(S.MainName)
+    if not main then return nil, "LocalPlayer.statz." .. S.MainName .. " not found" end
+    local out, any = {}, false
+    for i = 1, S.Slots do
+        local v = main:FindFirstChild(kind.prefix .. i)
+        if v and v:IsA("StringValue") then
+            out[i] = v.Value
+            any = true
+        end
+    end
+    if not any then return nil, "no " .. kind.prefix .. "1.." .. S.Slots .. " values under statz." .. S.MainName end
+    return out
+end
+
+function T3.spinCount()
+    local statz = LocalPlayer:FindFirstChild("statz")
+    local v = statz and statz:FindFirstChild(Config.Spinner.SpinsName)
+    if v and v:IsA("IntValue") then
+        local n = v.Value
+        if type(n) == "number" and n == n and n >= 0 and n < 1e9 then return n end
+    end
+    return nil
+end
+
+function T3.spinSend(kind)
+    local call = kind.call
+    if not call then return false, "spin call not set" end
+    local rem = LocalPlayer:FindFirstChild(call.remote)
+    if not rem then return false, "LocalPlayer." .. tostring(call.remote) .. " not found" end
+    local args = type(call.args) == "function" and call.args() or call.args or {}
+    local ok, err
+    if rem:IsA("RemoteEvent") then
+        ok, err = pcall(function() rem:FireServer(table.unpack(args)) end)
+    elseif rem:IsA("RemoteFunction") then
+        ok, err = pcall(function() rem:InvokeServer(table.unpack(args)) end)
+    else
+        return false, "LocalPlayer." .. tostring(call.remote) .. " is a " .. rem.ClassName
+    end
+    return ok, tostring(err)
+end
+
+function T3.stopSpinner(key)
+    State.Spinner[key] = false
+    T3.spinRun[key] += 1
+end
+
+function T3.startSpinner(key)
+    local S = Config.Spinner
+    local kind = S.Kinds[key]
+    if State.Spinner[key] then return end
+    if not kind.call then kind.status = "GATED: the spin call is not captured yet"; return end
+    if T3.spinTargetCount(kind) == 0 then kind.status = "type the names to stop on first"; return end
+    State.Spinner[key] = true
+    T3.spinRun[key] += 1
+    local gen = T3.spinRun[key]
+    local function live() return Alive and State.Spinner[key] and T3.spinRun[key] == gen end
+    local function finish(msg)
+        kind.status = msg
+        if T3.spinRun[key] == gen then T3.stopSpinner(key) end
+    end
+    task.spawn(function()
+        local last, why = T3.spinReadSlots(kind)
+        if not last then return finish("stopped: " .. tostring(why)) end
+        local fails, spun = 0, 0
+        while live() do
+            local slots = T3.spinReadSlots(kind)
+            if slots then
+                for i = 1, S.Slots do
+                    local now = slots[i]
+                    if now and now ~= last[i] and kind.targets[T3.spinNormalize(now)] then
+                        return finish(string.format("got %s in slot %d after %d spins, stopped", now, i, spun))
+                    end
+                    last[i] = now
+                end
+            end
+            local spins = T3.spinCount()
+            if spins == nil then return finish("stopped: LocalPlayer.statz." .. S.SpinsName .. " not found") end
+            if spins <= S.KeepSpins then return finish(string.format("stopped: %d spins left (keeping %d)", spins, S.KeepSpins)) end
+            local okSend, errSend = T3.spinSend(kind)
+            if not okSend then
+                fails += 1
+                kind.status = "spin call failed: " .. tostring(errSend)
+                if fails >= S.MaxFails then return finish("stopped: spin call failed " .. fails .. " times: " .. tostring(errSend)) end
+                task.wait(1)
+            else
+                local t0, dropped = os.clock(), false
+                while live() and os.clock() - t0 < S.ResultWait do
+                    local now = T3.spinCount()
+                    if now ~= nil and now < spins then dropped = true break end
+                    task.wait(0.1)
+                end
+                if dropped then
+                    spun += 1
+                    fails = 0
+                    kind.status = string.format("spinning: %d spun, %d spins left", spun, T3.spinCount() or spins)
+                else
+                    fails += 1
+                    if fails >= S.MaxFails then
+                        return finish(string.format("stopped: the server did not use a spin %d times in a row (spins stayed at %d)", fails, spins))
+                    end
+                end
+                task.wait(S.Pause)
+            end
+        end
+    end)
+end
+
+function T3.buildSpinnerCard(key, order)
+    local kind = Config.Spinner.Kinds[key]
+    local card, body = createCard(spinnerPage, kind.label, order)
+    createToggle(body, "Auto " .. kind.label, 1, function() return State.Spinner[key] == true end, function(v)
+        if v then T3.startSpinner(key) else T3.stopSpinner(key) end
+    end, function() return kind.call == nil or T3.spinTargetCount(kind) == 0 end)
+
+    local hint = Instance.new("TextLabel")
+    hint.Size = UDim2.new(1, 0, 0, 16)
+    hint.BackgroundTransparency = 1
+    hint.TextXAlignment = Enum.TextXAlignment.Left
+    hint.Font = Enum.Font.Gotham
+    hint.TextSize = 11
+    hint.TextColor3 = Theme.TextDim
+    hint.Text = "Stop on (internal names, comma separated):"
+    hint.LayoutOrder = 2
+    hint.Parent = body
+
+    local box = Instance.new("TextBox")
+    box.Size = UDim2.new(1, 0, 0, 28)
+    box.BackgroundColor3 = Theme.Surface
+    box.BorderSizePixel = 0
+    box.Text = ""
+    box.PlaceholderText = key == "element" and "e.g. chaos, lightning" or "e.g. namikaze, darkjokei"
+    box.TextColor3 = Theme.Accent
+    box.PlaceholderColor3 = Theme.TextMuted
+    box.Font = Enum.Font.GothamMedium
+    box.TextSize = 12
+    box.ClearTextOnFocus = false
+    box.LayoutOrder = 3
+    box.Parent = body
+    Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
+    box.FocusLost:Connect(function()
+        T3.spinParseTargets(kind, box.Text)
+    end)
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Name = "SpinnerStatus"
+    lbl.Size = UDim2.new(1, 0, 0, 64)
+    lbl.BackgroundTransparency = 1
+    lbl.TextWrapped = true
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.TextYAlignment = Enum.TextYAlignment.Top
+    lbl.Font = Enum.Font.Gotham
+    lbl.TextSize = 11
+    lbl.TextColor3 = Theme.TextDim
+    lbl.LayoutOrder = 4
+    lbl.Text = "status: idle"
+    lbl.Parent = body
+    task.spawn(function()
+        while lbl.Parent and Alive do
+            local lines = {}
+            if kind.call == nil then
+                lines[1] = "GATED: the spin call is not captured yet (run WrenchSpy.lua, spin once by hand, send the FireServer line)"
+            else
+                lines[1] = "status: " .. tostring(kind.status)
+            end
+            local slots = T3.spinReadSlots(kind)
+            local parts = {}
+            if slots then
+                for i = 1, Config.Spinner.Slots do
+                    if slots[i] ~= nil then parts[#parts + 1] = i .. "=" .. tostring(slots[i]) end
+                end
+            end
+            local spins = T3.spinCount()
+            lines[2] = "slots: " .. (#parts > 0 and table.concat(parts, "  ") or "?") .. "   spins: " .. (spins ~= nil and tostring(spins) or "?")
+            lbl.Text = table.concat(lines, "\n")
+            task.wait(0.5)
+        end
+    end)
+    return card
+end
+
+T3.buildSpinnerCard("element", 1)
+T3.buildSpinnerCard("bloodline", 2)
+
 setPage("Home")
 
 do
@@ -6175,6 +6408,8 @@ closeBtn.MouseButton1Click:Connect(function()
     pcall(T3.stopCollector)
     pcall(T3.stopAutoBuy)
     pcall(T3.stopBlockBug)
+    pcall(T3.stopSpinner, "element")
+    pcall(T3.stopSpinner, "bloodline")
     pcall(function() RunService:UnbindFromRenderStep("EggzyFullbright") end)
     pcall(T3.fbRestore)
     pcall(stopFaceLock)
@@ -6202,3 +6437,6 @@ end)
 pcall(T3.collectorResume)
 pcall(T3.autoBuyResume)
 print("[EggzyHub] Loaded successfully.")
+
+]]
+loadstring(getgenv().EggzyHubSourceText)()
