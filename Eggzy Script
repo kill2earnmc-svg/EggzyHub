@@ -84,10 +84,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.197-spin-stop-any",
+    BuildNote = "v1.7.198-cursor-dot-and-arrow",
     -- Shown on the Home page: every 10 tweaks = 1 on the left of the dot, the remainder on the right (33 tweaks -> 3.3).
     -- Counting starts from the last build number so far (113 -> 11.3); add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 197 },
+    Version = { Tweaks = 198 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -6122,10 +6122,11 @@ do
 end
 
 -- ===================== CUSTOM CURSOR =====================
--- A dot that replaces the mouse arrow everywhere (menu and maps), always on, no toggle. It is drawn here (a round Frame), it is NOT the game's own dot:
--- size and colors are guesses in Config.Cursor. Closing the hub brings the normal arrow back; Config.Cursor.Enabled = false turns the dot off.
+-- A dot drawn at the mouse position next to your normal arrow, everywhere (menu and maps), always on, no toggle. It is drawn here (a round Frame), it is NOT the game's own dot:
+-- size and colors are guesses in Config.Cursor. The arrow is left alone (if the game hides it in a map, it stays hidden); Config.Cursor.HideArrow = true hides it, Enabled = false turns the dot off.
 Config.Cursor = {
     Enabled          = true,
+    HideArrow        = false,                      -- true = the dot replaces the arrow (the previous behavior)
     Size             = 8,                          -- dot diameter in pixels (guess)
     Color            = Color3.fromRGB(255, 255, 255),
     Outline          = Color3.fromRGB(0, 0, 0),
@@ -6173,8 +6174,13 @@ do
     track(RunService.RenderStepped:Connect(function()
         if not Alive then return end
         if C.Enabled then
-            T3.cursorHidden = true
-            UserInputService.MouseIconEnabled = false
+            if C.HideArrow then
+                T3.cursorHidden = true
+                UserInputService.MouseIconEnabled = false
+            elseif T3.cursorHidden then
+                T3.cursorHidden = false
+                UserInputService.MouseIconEnabled = true
+            end
             local pos = UserInputService:GetMouseLocation()
             dot.Position = UDim2.fromOffset(pos.X, pos.Y)
             dot.Visible = true
