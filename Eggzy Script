@@ -84,10 +84,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.213-version-format",
+    BuildNote = "v1.7.219-spin-save-on-hit",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 213 },
+    Version = { Tweaks = 219 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -370,7 +370,7 @@ local State = {
     Fly = false, Noclip = false, AutoQuest = false, Kill = false,
     Scrolls = false, TpScroll = false, Grind = false, Fps = false,
     Speed = false, Jump = false, InfiniteJump = false, Mentor = false, Collector = false,
-    Returning = false, AutoRank = false, BlockBug = false, 
+    Returning = false, AutoRank = false,
     ScrollTrip = false, -- true while the scroll stealer is away from the grind position
     BossAlive = nil,
     ESP = { ScrollESP = false, Players = false, BossNPCESP = false } 
@@ -713,34 +713,7 @@ local function sendMouse(down)
     end
 end
 
--- Mouse buttons for the Block Bug trigger: 1 = left (hit), 2 = right (block). Centre-of-viewport like sendMouse, so a click never lands on the hub.
-local bbHeld = { [1] = false, [2] = false }
-local function bbMouse(button, down)
-    local cam = Workspace.CurrentCamera
-    if okVim and VIM then
-        local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
-        VIM:SendMouseButtonEvent(vp.X / 2, vp.Y / 2, button - 1, down, game, 0)
-    else
-        local at = cam and cam.CFrame or CFrame.new()
-        if button == 1 then
-            if down then VirtualUser:Button1Down(Vector2.zero, at) else VirtualUser:Button1Up(Vector2.zero, at) end
-        else
-            if down then VirtualUser:Button2Down(Vector2.zero, at) else VirtualUser:Button2Up(Vector2.zero, at) end
-        end
-    end
-    bbHeld[button] = down
-end
-local function bbReleaseAll()
-    for button = 1, 2 do
-        if bbHeld[button] then
-            bbHeld[button] = false
-            pcall(bbMouse, button, false)
-        end
-    end
-end
-
 local function forceReleaseInputs()
-    bbReleaseAll()
     for keyCode in pairs(heldKeys) do
         heldKeys[keyCode] = nil
         pcall(sendKey, false, keyCode)
@@ -1538,7 +1511,6 @@ end)
 
 -- ===================== INPUT PANIC =====================
 local function panic()
-    State.BlockBug = false
     if State.Spinner then State.Spinner.element = false; State.Spinner.bloodline = false end
     if State.SpinnerStopAll then pcall(State.SpinnerStopAll) end
     forceReleaseInputs()
@@ -2663,6 +2635,11 @@ end
 
 T3.loadProgress()
 print(string.format("[EggzyMentor] progress file: training %d%s", T3.progress, T3.progressName and (" (mentor " .. T3.progressName .. ")") or " (no saved mentor)"))
+-- "Start at training" always begins at 0 (all trainings, from 1) when the hub runs, whatever the progress file says; only the player changes it after that.
+-- Exception: a resume into the mentor fight (the teleport flag check further down) and the fight server itself still put it on 5.
+T3.all = true
+T3.progress = Config.Mentor.StartMission
+Config.Mentor.Mission = T3.progress
 
 function T3.queueReload()
     if T3.queued then return true, "already queued" end
@@ -3757,9 +3734,10 @@ do
     createInfoRow(body2, "Scroll Stealer", "OFF", 2)
     createInfoRow(body2, "Instant Kill", "OFF", 3)
     createInfoRow(body2, "Flight", "OFF", 4)
-    createInfoRow(body2, "Village", "Unknown", 5)
-    createInfoRow(body2, "Y Pos", "—", 6)
-    createInfoRow(body2, "Mentor", "off", 7)
+    createInfoRow(body2, "Mentor", "OFF", 5)
+    createInfoRow(body2, "Village", "Unknown", 6)
+    createInfoRow(body2, "Y Pos", "—", 7)
+    createInfoRow(body2, "Mentor Step", "—", 8) -- the mentor's live detail (mentor name, training number, phase) that the Mentor row used to show
 
     task.spawn(function()
         while Alive and task.wait(1.0) do
@@ -3779,7 +3757,8 @@ do
                 ["Flight"] = State.Fly,
                 ["Village"] = CurrentVillage,
                 ["Y Pos"] = yText,
-                ["Mentor"] = mentorText,
+                ["Mentor"] = State.Mentor == true,
+                ["Mentor Step"] = State.Mentor and mentorText or "—",
             }
             for _, child in ipairs(body2:GetChildren()) do
                 if child:IsA("Frame") then
@@ -3805,6 +3784,13 @@ end
 
 createNavButton("Player", 2, "◈")
 local playerPage = createPage("Player")
+
+do
+    local card, body = createCard(playerPage, "Combat", 0)
+    createToggle(body, "Instant Kill", 1, function() return State.Kill end, function(v)
+        State.Kill = v
+    end)
+end
 
 do
     local card, body = createCard(playerPage, "Movement", 1)
@@ -5362,136 +5348,12 @@ do
     end)
 end
 
--- ===================== BLOCK BUG TRIGGER (UNVERIFIED) =====================
--- WrenchInvincWatch found nothing on the client that marks the invincibility bug (no extra value, ForceField or part change), so this cannot create it.
--- It repeats the manual trick: once Character.combat.damagecounter is at the threshold, hold block (right mouse) and hit (left mouse).
--- Not run in game yet. Whether the right mouse button sent through VirtualInputManager counts as block is untested.
-Config.BlockBug = {
-    Threshold = 200000,   -- from the description "take 200k damage"; the capture only shows a combo that ended at damagecounter 256455
-    AttemptSeconds = 3,   -- block is held this long per attempt, left mouse is tapped during it (untuned)
-    TapEvery = 0.35,      -- untuned
-    TapHold = 0.05,       -- untuned
-    RetryGap = 1,         -- untuned
-    Status = "off",
-}
-T3.bbRun = 0 -- generation counter: a loop from an older start ends itself
-
-function T3.bbCounter()
-    local char = LocalPlayer.Character
-    local combat = char and char:FindFirstChild("combat")
-    local v = combat and combat:FindFirstChild("damagecounter")
-    if v and v:IsA("ValueBase") then
-        local n = v.Value
-        if type(n) == "number" and n == n and n >= 0 and n < 1e9 then
-            return n
-        end
-    end
-    return nil
-end
-
-function T3.bbCanSend()
-    if not (Alive and State.BlockBug and windowFocused) then return false end
-    if UserInputService:GetFocusedTextBox() then return false end
-    local char = LocalPlayer.Character
-    local hum = char and char:FindFirstChildOfClass("Humanoid")
-    return hum ~= nil and hum.Health > 0
-end
-
-function T3.stopBlockBug()
-    State.BlockBug = false
-    T3.bbRun += 1
-    bbReleaseAll()
-    Config.BlockBug.Status = "off"
-end
-
-function T3.startBlockBug()
-    if State.BlockBug then return end
-    State.BlockBug = true
-    T3.bbRun += 1
-    local gen = T3.bbRun
-    local C = Config.BlockBug
-    local function live() return Alive and State.BlockBug and T3.bbRun == gen end
-    task.spawn(function()
-        local attempts = 0
-        while live() do
-            local n = T3.bbCounter()
-            if n == nil then
-                C.Status = "waiting: no combat.damagecounter on the character"
-                task.wait(0.5)
-            elseif n < C.Threshold then
-                C.Status = string.format("armed: damage %d / %d", n, C.Threshold)
-                task.wait(0.2)
-            elseif not T3.bbCanSend() then
-                C.Status = "paused: window not focused, typing, or dead"
-                task.wait(0.3)
-            else
-                attempts += 1
-                C.Status = string.format("attempt %d: damage %d, holding block", attempts, n)
-                local endAt = os.clock() + C.AttemptSeconds
-                local nextTap = 0
-                pcall(bbMouse, 2, true)
-                while live() and os.clock() < endAt and T3.bbCanSend() and (T3.bbCounter() or 0) >= C.Threshold do
-                    if os.clock() >= nextTap then
-                        pcall(bbMouse, 1, true)
-                        task.wait(C.TapHold)
-                        pcall(bbMouse, 1, false)
-                        nextTap = os.clock() + C.TapEvery
-                    end
-                    task.wait(0.05)
-                end
-                bbReleaseAll()
-                task.wait(C.RetryGap)
-            end
-        end
-        bbReleaseAll()
-    end)
-end
-
-do
-    local card, body = createCard(autoPage, "Block Bug (unverified)", 8)
-    createToggle(body, "Block Bug trigger", 1, function() return State.BlockBug == true end, function(v)
-        if v then T3.startBlockBug() else T3.stopBlockBug() end
-    end)
-
-    local note = Instance.new("TextLabel")
-    note.Name = "BlockBugNote"
-    note.Size = UDim2.new(1, 0, 0, 40)
-    note.BackgroundTransparency = 1
-    note.TextWrapped = true
-    note.TextXAlignment = Enum.TextXAlignment.Left
-    note.TextYAlignment = Enum.TextYAlignment.Top
-    note.Font = Enum.Font.Gotham
-    note.TextSize = 11
-    note.TextColor3 = Theme.TextMuted
-    note.LayoutOrder = 2
-    note.Text = "Holds block and taps hit once your damage counter reaches the threshold. It repeats the manual trick; it does not create the bug."
-    note.Parent = body
-
-    local lbl = Instance.new("TextLabel")
-    lbl.Name = "BlockBugStatus"
-    lbl.Size = UDim2.new(1, 0, 0, 32)
-    lbl.BackgroundTransparency = 1
-    lbl.TextWrapped = true
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.TextYAlignment = Enum.TextYAlignment.Top
-    lbl.Font = Enum.Font.Gotham
-    lbl.TextSize = 11
-    lbl.TextColor3 = Theme.TextDim
-    lbl.LayoutOrder = 3
-    lbl.Text = "status: off"
-    lbl.Parent = body
-    task.spawn(function()
-        while lbl.Parent and Alive do
-            lbl.Text = "status: " .. tostring(Config.BlockBug.Status)
-            task.wait(0.5)
-        end
-    end)
-end
-
 do
     local card, body = createCard(autoPage, "Quest & Farm", 1)
+    T3.questFarmBody = body -- the Quest Bosses dropdown is built into this card, right under Money Grind
     createToggle(body, "Money Grind", 3, function() return State.Grind end, function(v)
         State.Grind = v
+        if T3.questDropRefresh then T3.questDropRefresh() end
         if v then
             State.AutoQuest = true
             State.TpScroll = true
@@ -5534,9 +5396,6 @@ do
                 pcall(function() char:BreakJoints() end)
             end
         end
-    end)
-    createToggle(body, "Instant Kill", 4, function() return State.Kill end, function(v)
-        State.Kill = v
     end)
 end
 
@@ -5854,25 +5713,74 @@ do
 end
 
 do
-    local card, body = createCard(autoPage, "Quest Bosses", 3)
+    -- Quest Bosses is a dropdown inside the Quest & Farm card, right under Money Grind. It only shows while Money Grind is on (T3.questDropRefresh, called when the
+    -- toggle flips and once a second); the header opens and closes the list, and closing Money Grind hides it again.
+    local body = T3.questFarmBody
+    local drop = Instance.new("Frame")
+    drop.Name = "QuestBosses"
+    drop.Size = UDim2.new(1, 0, 0, 0)
+    drop.AutomaticSize = Enum.AutomaticSize.Y
+    drop.BackgroundTransparency = 1
+    drop.LayoutOrder = 4
+    drop.Visible = State.Grind == true
+    drop.Parent = body
+    local dropLayout = Instance.new("UIListLayout", drop)
+    dropLayout.Padding = UDim.new(0, 2)
+    dropLayout.SortOrder = Enum.SortOrder.LayoutOrder
 
-    local countLabel = Instance.new("TextLabel")
-    countLabel.Name = "Count"
-    countLabel.Size = UDim2.new(1, 0, 0, 22)
-    countLabel.BackgroundTransparency = 1
-    countLabel.Text = "0 selected"
-    countLabel.TextColor3 = Theme.TextDim
-    countLabel.Font = Enum.Font.Gotham
-    countLabel.TextSize = 11
-    countLabel.TextXAlignment = Enum.TextXAlignment.Left
-    countLabel.LayoutOrder = 0
-    countLabel.Parent = body
+    local head = Instance.new("TextButton")
+    head.Size = UDim2.new(1, 0, 0, 28)
+    head.BackgroundColor3 = Theme.Surface
+    head.BorderSizePixel = 0
+    head.AutoButtonColor = true
+    head.TextColor3 = Theme.Accent
+    head.Font = Enum.Font.GothamMedium
+    head.TextSize = 12
+    head.TextXAlignment = Enum.TextXAlignment.Left
+    head.TextTruncate = Enum.TextTruncate.AtEnd
+    head.LayoutOrder = 0
+    head.Parent = drop
+    Instance.new("UICorner", head).CornerRadius = UDim.new(0, 6)
+    local headPad = Instance.new("UIPadding", head)
+    headPad.PaddingLeft = UDim.new(0, 8)
+    headPad.PaddingRight = UDim.new(0, 8)
+
+    local panel = Instance.new("Frame")
+    panel.Size = UDim2.new(1, 0, 0, 0)
+    panel.AutomaticSize = Enum.AutomaticSize.Y
+    panel.BackgroundTransparency = 1
+    panel.Visible = false
+    panel.LayoutOrder = 1
+    panel.Parent = drop
+    local panelLayout = Instance.new("UIListLayout", panel)
+    panelLayout.Padding = UDim.new(0, 4)
+    panelLayout.SortOrder = Enum.SortOrder.LayoutOrder
+
+    local open, pickedCount = false, 0
+    local function paintHead()
+        head.Text = (open and "▴  " or "▾  ") .. "Bosses: " .. (pickedCount == 0 and "none picked" or (pickedCount .. " selected"))
+    end
+    head.MouseButton1Click:Connect(function()
+        open = not open
+        panel.Visible = open
+        paintHead()
+    end)
+    function T3.questDropRefresh()
+        local show = State.Grind == true
+        if drop.Visible ~= show then drop.Visible = show end
+        if not show and open then
+            open = false
+            panel.Visible = false
+            paintHead()
+        end
+    end
+    paintHead()
 
     local btnRow = Instance.new("Frame")
     btnRow.Size = UDim2.new(1, 0, 0, 28)
     btnRow.BackgroundTransparency = 1
     btnRow.LayoutOrder = 1
-    btnRow.Parent = body
+    btnRow.Parent = panel
 
     local btnLayout = Instance.new("UIListLayout", btnRow)
     btnLayout.FillDirection = Enum.FillDirection.Horizontal
@@ -5911,7 +5819,7 @@ do
     bossList.CanvasSize = UDim2.new()
     bossList.AutomaticCanvasSize = Enum.AutomaticSize.Y
     bossList.LayoutOrder = 2
-    bossList.Parent = body
+    bossList.Parent = panel
     Instance.new("UICorner", bossList).CornerRadius = UDim.new(0, 6)
 
     local listPad = Instance.new("UIPadding", bossList)
@@ -5929,7 +5837,8 @@ do
     local function updateCount()
         local n = 0
         for _ in pairs(Config.Quest.Selected) do n += 1 end
-        countLabel.Text = n .. " selected"
+        pickedCount = n
+        paintHead()
     end
 
     local function renderRow(name, idx)
@@ -5993,6 +5902,7 @@ do
     task.spawn(function()
         while bossList.Parent and Alive do
             renderAll()
+            T3.questDropRefresh()
             task.wait(1.0)
         end
     end)
@@ -6246,6 +6156,7 @@ Config.Spinner = {
     -- Save data button. Source: the same working DogeHub V2 capture (WrenchLoadSpy, its "Save Spins Data" -> Yes path and its Stepped save watcher), which does
     --   LocalPlayer.startevent:FireServer("band", "Eye") ; notify ; wait(1) ; LocalPlayer.startevent:FireServer("arenateleport", 5451410109)
     -- and its notice calls 5451410109 "My Home". DERIVED, not verified here: that this keeps the current spin results on this build (what the server does with "Eye" was not seen).
+    SaveOnHit        = true,                       -- when a spinner finds a wanted name, run the save below by itself (same as pressing Save Spins)
     SaveArgs         = { "band", "Eye" },
     SaveWait         = 1,                          -- seconds between the save call and the teleport (the working script's wait(1))
     SaveTeleportArgs = { "arenateleport", 5451410109 }, -- game's own teleport call to My Home; the 5451410109 is the argument the working script sends, not a place I confirmed
@@ -6648,6 +6559,17 @@ function T3.stopSpinner(key)
     T3.spinSave()
 end
 
+-- A wanted name was found: log it, then run the same save as the Save Spins button (keep call, then the teleport to My Home).
+-- Only when this run actually spun (spun > 0), so switching a spinner on while a slot already holds a wanted name does not teleport you away.
+-- Config.Spinner.SaveOnHit = false turns the automatic save off.
+function T3.spinHit(key, spun)
+    local kind = Config.Spinner.Kinds[key]
+    print("[EggzySpinner] " .. kind.label .. ": " .. tostring(kind.status))
+    if Config.Spinner.SaveOnHit and spun > 0 then
+        T3.spinSaveData(key)
+    end
+end
+
 function T3.startSpinner(key)
     local S = Config.Spinner
     local kind = S.Kinds[key]
@@ -6685,11 +6607,13 @@ function T3.startSpinner(key)
             end
             if kind.needAll then
                 if #todo == 0 then
-                    return finish(string.format("done: every picked slot holds a wanted name (%d spins used), saved as OFF", spun))
+                    finish(string.format("done: every picked slot holds a wanted name (%d spins used), saved as OFF", spun))
+                    return T3.spinHit(key, spun)
                 end
             elseif #held > 0 then
                 local hs = held[1]
-                return finish(string.format("done: slot %d holds %s (%d spins used), saved as OFF", hs, tostring(slots[hs]), spun))
+                finish(string.format("done: slot %d holds %s (%d spins used), saved as OFF", hs, tostring(slots[hs]), spun))
+                return T3.spinHit(key, spun)
             end
             local spins = T3.spinCount()
             if spins == nil then return finish("stopped: LocalPlayer.statz." .. S.SpinsName .. " not found") end
@@ -7156,38 +7080,18 @@ function T3.buildSpinnerCard(key, order)
         T3.spinSaveData(key)
     end)
 
-    local lbl = Instance.new("TextLabel")
-    lbl.Name = "SpinnerStatus"
-    lbl.Size = UDim2.new(1, 0, 0, 80)
-    lbl.BackgroundTransparency = 1
-    lbl.TextWrapped = true
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.TextYAlignment = Enum.TextYAlignment.Top
-    lbl.Font = Enum.Font.Gotham
-    lbl.TextSize = 11
-    lbl.TextColor3 = Theme.TextDim
-    lbl.LayoutOrder = 11
-    lbl.Text = "status: idle"
-    lbl.Parent = body
+    -- No status text on the card any more. The status line and the after-reset result (RESTORED / NOT restored) go to EggzyHub_log.txt when they change.
     task.spawn(function()
-        while lbl.Parent and Alive do
-            local lines = {}
-            lines[1] = "status: " .. tostring(kind.status)
-            local slots = T3.spinReadSlots(kind)
-            local parts = {}
-            if slots then
-                for i = 1, Config.Spinner.Slots do
-                    if slots[i] ~= nil then
-                        parts[#parts + 1] = i .. (kind.slots[i] == true and "*" or "") .. "=" .. tostring(slots[i])
-                    end
-                end
+        local lastStatus, lastNote
+        while card.Parent and Alive do
+            if kind.status ~= lastStatus then
+                lastStatus = kind.status
+                print("[EggzySpinner] " .. kind.label .. ": " .. tostring(lastStatus))
             end
-            local spins = T3.spinCount()
-            lines[2] = "slots (* = picked): " .. (#parts > 0 and table.concat(parts, "  ") or "?") .. "   spins: " .. (spins ~= nil and tostring(spins) or "?")
-            if T3.spinMeta.joinspins then lines[2] = lines[2] .. "   at first join: " .. tostring(T3.spinMeta.joinspins) end
-            if T3.spinSaveNote then lines[#lines + 1] = T3.spinSaveNote end
-            if T3.spinResetNote then lines[#lines + 1] = T3.spinResetNote end
-            lbl.Text = table.concat(lines, "\n")
+            if T3.spinResetNote ~= lastNote then
+                lastNote = T3.spinResetNote
+                if lastNote then print("[EggzySpinner] " .. tostring(lastNote)) end
+            end
             task.wait(0.5)
         end
     end)
@@ -7303,7 +7207,6 @@ closeBtn.MouseButton1Click:Connect(function()
     State.Mentor = false
     pcall(T3.stopCollector)
     pcall(T3.stopAutoBuy)
-    pcall(T3.stopBlockBug)
     pcall(T3.stopSpinner, "element")
     pcall(T3.stopSpinner, "bloodline")
     pcall(T3.cursorStop)
