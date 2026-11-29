@@ -84,10 +84,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.227-esp-thick-hp",
+    BuildNote = "v1.7.228-nav-order",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 227 },
+    Version = { Tweaks = 228 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -3933,7 +3933,7 @@ do
     end)
 end
 
-createNavButton("Auto", 3, "↻")
+createNavButton("Auto", 4, "↻")
 local autoPage = createPage("Auto")
 
 -- ===================== FULLBRIGHT =====================
@@ -5991,7 +5991,7 @@ do
     renderAll()
 end
 
-createNavButton("Scrolls", 4, "◇")
+createNavButton("Scrolls", 5, "◇")
 local scrollsPage = createPage("Scrolls")
 
 do
@@ -6001,7 +6001,7 @@ do
     end)
 end
 
-createNavButton("ESP", 5, "◎")
+createNavButton("ESP", 3, "◎")
 local espPage = createPage("ESP")
 
 do
@@ -6017,7 +6017,7 @@ do
     end)
 end
 
-createNavButton("Misc", 6, "✦")
+createNavButton("Misc", 7, "✦")
 local miscPage = createPage("Misc")
 
 -- Teleport to Player: one row per other player in the server (kept live on join/leave); clicking a row moves you next to that player's root part.
@@ -6210,7 +6210,7 @@ end
 -- game loads your saved player data again. Before the teleport it sends LocalPlayer.startevent:FireServer("band", "\128"), copied from the working DogeHub V2 reset
 -- (Config.Spinner.BandRemote / BandArgs / BandWait); without it the game saves the spent spins on leave and the reset gives nothing back.
 -- UNVERIFIED on this build: that the band call is what makes the spins come back (the after-reset line on the Spinner card reports RESTORED or NOT restored).
-createNavButton("Spinner", 7, "◐")
+createNavButton("Spinner", 6, "◐")
 local spinnerPage = createPage("Spinner")
 
 Config.Spinner = {
