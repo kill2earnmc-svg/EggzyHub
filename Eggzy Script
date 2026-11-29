@@ -84,10 +84,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.204-spin-name-dropdown",
+    BuildNote = "v1.7.208-spin-icons",
     -- Shown on the Home page: every 10 tweaks = 1 on the left of the dot, the remainder on the right (33 tweaks -> 3.3).
     -- Counting starts from the last build number so far (113 -> 11.3); add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 204 },
+    Version = { Tweaks = 208 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -6254,19 +6254,44 @@ Config.Spinner = {
     -- spinnable limiteds from Workspace.RAREKGS (tim ~= "N/A", not already in statz.genkailevel) put on top. Their child names are the same internal names the slots hold,
     -- so a picked name matches the slot value. Nothing is hardcoded here: the list is read from your game each time the dropdown opens.
     JutsuFolder = "alljutsu", -- ReplicatedStorage.<JutsuFolder>
+    -- Icons in the dropdown rows. No asset ids are stored in this script: the icons are copied at run time from the game's own bag rows, found by their name label "[Name][TAG]"
+    -- (the layout in your screenshots: an icon, a "[Name][BLOODLINE]" label and a "[RARITY]..%" label per row). HEURISTIC, not verified on this build: the row is the closest
+    -- ancestor of the name label that holds no other name label, and its icon is the largest roughly square image inside it. Details of what was found go to EggzyHub_log.txt.
+    IconSize    = 20, -- pixels
+    IconRescan  = 20, -- seconds a scan of the game's UI stays cached while it found icons (an empty scan is repeated every time the list opens)
     Kinds = {
         -- call.args receives the slot's value name ("kg2", "element3", ...) and returns the argument list
         element = {
             label = "Element Spinner", prefix = "element", targets = {}, text = "", keep = 0, needAll = false, status = "idle",
             slots = { true, false, false, false },  -- default: slot 1 only (spins are a cost, you pick the rest)
             call = { remote = "startevent", args = function(slotName) return { "spin", slotName } end },
-            list = { tag = "ELEMENT", skip = { "limited" }, rareFolder = "RAREKGS" },
+            -- only: the complete element list, from your screenshots of the in-game bag (15 entries; Yang and Order are tagged ELE-SKIN there, the rest ELEMENT).
+            -- When "only" is set the dropdown shows exactly these and the tag/skip/rareFolder scan is not used. Names are the displayed ones: if a slot holds a different
+            -- internal name for one of them, the dropdown says which names it could not find under ReplicatedStorage.alljutsu. rell is not in it (it is a bloodline).
+            list = { only = { "Earth", "Fire", "Lightning", "Water", "Wind", "Shiver", "Combustion", "Yin", "Yang", "Acid", "Cement", "Gale", "Prism", "Chaos", "Order" } },
         },
         bloodline = {
             label = "Bloodline Spinner", prefix = "kg", targets = {}, text = "", keep = 0, status = "idle",
             slots = { true, false, false, false },
             call = { remote = "startevent", args = function(slotName) return { "spin", slotName } end },
-            list = { tag = "KG", skip = { "cantspin", "limited" }, rareFolder = "RAREKGS" },
+            -- only: the bloodline list, from your screenshots of the in-game bloodline bag (119 entries, sent in two batches). Tags shown there: BLOODLINE for most, BL-SKIN for 22 of them
+            -- (Dark-Jokei, Kabu-Cobra, Jotaro-Shizen, Deva-Sengoku, Yang-Narumaki, Renshiki-Gold, Inferno-Korashi, Forged-Sengoku, Borumaki-Gold, Kamaki-Amethyst, Sarachia-Gold, Shindai-Yang, Raion-Azure,
+            -- Dio-Senko-Rose, Sun-Knight, Renshiki-Ruby, Gura-Rengoku, Shiver-Ragnar, Xeno-Azure, SnakeMan-Platinum, Getsuga-Black, Borumaki-Shiki) and DUNGEON for Tengoku. ASSUMED: all of them belong in the dropdown.
+            -- Delete a name to remove it. If a name here is missing from the game's own list the dropdown says so. Rell is a bloodline (0.01% in the bag), so it is here and not under elements.
+            list = { only = {
+                "Boil", "Jokei", "Crystal", "Dust", "Explosion", "Gold-Sand", "Ice", "Apollo-Sand", "Lava", "Mud", "Sand", "Scorch", "Akuma",
+                "Storm", "Wood", "Dokei", "Kokotsu", "Senko", "Azarashi", "Minakami", "Kaijin", "Shado", "Kerada", "Shiver-Akuma", "Raion-Akuma",
+                "Satori-Akuma", "Wanziame", "Nectar", "Shizen", "Okami", "Glacier", "Black-Lightning", "Clay", "Eternal", "Paper", "Bolt", "Bubble",
+                "Sound", "Azim-Senko", "Koncho", "Saberu", "Kenichi", "Dangan", "Riser-Akuma", "Renshiki", "Seishin", "Frost", "Mecha-Spirit", "Ink",
+                "Inferno", "Vine", "Odin-Saberu", "Light-Jokei", "Pika-Senko", "Cobra", "Hair", "Emerald", "Typhoon", "Ghost-Korashi", "Xeno-Dokei",
+                "Narumaki", "Aidens-Son-Mud", "Giovanni-Shizen", "Blood", "Tsunami", "Smoke", "Borumaki", "Kamaki", "Sarachia-Akuma", "Minakaze",
+                "Rune-Konchu", "Ryuji-Kenichi", "Bankai-Inferno", "Satori-Rengoku", "Doku-Tengoku", "Alphirama-Shizen", "Web", "Shiro-Glacier",
+                "Vanhelsing", "Menza", "Vengeance", "Six-Path-Narumaki", "Raion-Gaiden", "Strange", "Bruce-Kenichi", "Ragnar", "SnakeMan",
+                "Doom-Shado", "Sean-Kerada", "Indra-Akuma", "Ashura-Shizen", "Kamaki-Akuma", "Tetsuo-Kaijin", "Raiden-Saberu", "Code-Gaiden", "Rell",
+                "Dark-Jokei", "Kabu-Cobra", "Jotaro-Shizen", "Deva-Sengoku", "Yang-Narumaki", "Renshiki-Gold", "Inferno-Korashi", "Forged-Sengoku",
+                "Borumaki-Gold", "Kamaki-Amethyst", "Sarachia-Gold", "Shindai-Yang", "Raion-Azure", "Dio-Senko-Rose", "Sun-Knight", "Renshiki-Ruby",
+                "Gura-Rengoku", "Shiver-Ragnar", "Xeno-Azure", "SnakeMan-Platinum", "Getsuga-Black", "Borumaki-Shiki", "Tengoku"
+            } },
         },
     },
 }
@@ -6278,17 +6303,38 @@ function T3.spinNormalize(s)
     return (tostring(s):lower():gsub("[^%w]", ""))
 end
 
+-- First letter upper case, the rest as the game spells it (display only: matching always uses T3.spinNormalize).
+function T3.spinCap(name)
+    name = tostring(name)
+    return name:sub(1, 1):upper() .. name:sub(2)
+end
+
+function T3.spinExcluded(kind, n)
+    local spec = kind.list
+    if not spec then return false end
+    if spec.only then
+        for _, name in ipairs(spec.only) do
+            if T3.spinNormalize(name) == n then return false end
+        end
+        return true
+    end
+    for _, name in ipairs(spec.exclude or {}) do
+        if T3.spinNormalize(name) == n then return true end
+    end
+    return false
+end
+
 function T3.spinParseTargets(kind, text)
-    kind.text = tostring(text)
     kind.targets = {}
     kind.display = kind.display or {}
     for word in tostring(text):gmatch("[^,;\n]+") do
         local n = T3.spinNormalize(word)
-        if n ~= "" then
+        if n ~= "" and not T3.spinExcluded(kind, n) then
             kind.targets[n] = true
-            if not kind.display[n] then kind.display[n] = (word:gsub("^%s+", ""):gsub("%s+$", "")) end
+            if not kind.display[n] then kind.display[n] = T3.spinCap((word:gsub("^%s+", ""):gsub("%s+$", ""))) end
         end
     end
+    T3.spinSetText(kind)
 end
 
 -- Rebuilds kind.text (what gets saved) from the picked names, using the names as the game spells them.
@@ -6308,12 +6354,30 @@ function T3.spinNameList(kind)
     if not spec then return names, "no name list is set for this spinner" end
     local function add(name)
         local n = T3.spinNormalize(name)
-        if n == "" or seen[n] then return end
+        if n == "" or seen[n] or T3.spinExcluded(kind, n) then return end
         seen[n] = true
-        kind.display[n] = name
-        names[#names + 1] = name
+        local shown = T3.spinCap(name)
+        kind.display[n] = shown
+        names[#names + 1] = shown
     end
     local jutsu = ReplicatedStorage:FindFirstChild(S.JutsuFolder)
+    if spec.only then
+        local real = {}
+        if jutsu then
+            for _, v in ipairs(jutsu:GetChildren()) do real[T3.spinNormalize(v.Name)] = v.Name end
+        end
+        local sorted, missing = table.clone(spec.only), {}
+        table.sort(sorted)
+        for _, name in ipairs(sorted) do
+            local game_name = real[T3.spinNormalize(name)]
+            if not game_name then missing[#missing + 1] = name end
+            add(game_name or name)
+        end
+        if #missing > 0 then
+            return names, "not found under ReplicatedStorage." .. S.JutsuFolder .. ": " .. table.concat(missing, ", ")
+        end
+        return names
+    end
     if not jutsu then return names, "ReplicatedStorage." .. S.JutsuFolder .. " not found" end
     local rare = spec.rareFolder and Workspace:FindFirstChild(spec.rareFolder)
     if rare then
@@ -6345,6 +6409,86 @@ function T3.spinNameList(kind)
     for _, name in ipairs(rest) do add(name) end
     if #names == 0 then return names, "no spinnable names found under ReplicatedStorage." .. S.JutsuFolder end
     return names
+end
+
+-- Scans PlayerGui for bag rows and returns { [normalized name] = { image, offset, size, color } }, the number of name labels seen, and the first label that got no icon.
+function T3.spinScanIcons()
+    local map, labels, labelSet = {}, {}, {}
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if not pg then return map, 0, nil end
+    for _, d in ipairs(pg:GetDescendants()) do
+        if d:IsA("TextLabel") or d:IsA("TextButton") then
+            local name = d.Text:match("^%s*%[([^%]]+)%]%s*%[[^%]]+%]%s*$")
+            if name then labels[#labels + 1] = { inst = d, name = name }; labelSet[d] = true end
+        end
+    end
+    local function countLabels(root)
+        local c = 0
+        for _, d in ipairs(root:GetDescendants()) do
+            if labelSet[d] then c += 1 end
+        end
+        return c
+    end
+    local function pickImage(root)
+        local best, bestArea, firstUnsized
+        for _, d in ipairs(root:GetDescendants()) do
+            if (d:IsA("ImageLabel") or d:IsA("ImageButton")) and d.Image ~= "" then
+                local sx, sy = d.AbsoluteSize.X, d.AbsoluteSize.Y
+                if sx > 0 and sy > 0 then
+                    local r = sx / sy
+                    if r >= 0.75 and r <= 1.34 and sx * sy > (bestArea or 0) then best, bestArea = d, sx * sy end
+                elseif not firstUnsized then
+                    firstUnsized = d
+                end
+            end
+        end
+        return best or firstUnsized
+    end
+    local firstMiss
+    for _, L in ipairs(labels) do
+        local n = T3.spinNormalize(L.name)
+        if n ~= "" and not map[n] then
+            local anc, img = L.inst.Parent, nil
+            for _ = 1, 4 do
+                if not anc or anc == pg or countLabels(anc) > 1 then break end
+                img = pickImage(anc)
+                if img then break end
+                anc = anc.Parent
+            end
+            if img then
+                map[n] = { image = img.Image, offset = img.ImageRectOffset, size = img.ImageRectSize, color = img.ImageColor3 }
+            elseif not firstMiss then
+                firstMiss = L.inst
+            end
+        end
+    end
+    return map, #labels, firstMiss
+end
+
+function T3.spinIcons()
+    local S = Config.Spinner
+    local cache = T3.spinIconCache
+    if cache and next(cache.map) ~= nil and os.clock() - cache.at < S.IconRescan then return cache.map end
+    local map, seen, miss = T3.spinScanIcons()
+    local count = 0
+    for _ in pairs(map) do count += 1 end
+    T3.spinIconCache = { map = map, at = os.clock() }
+    local sig = seen .. "/" .. count
+    if T3.spinIconSig ~= sig then
+        T3.spinIconSig = sig
+        print(string.format("[EggzySpinIcons] %d name labels found in PlayerGui, icons for %d names", seen, count))
+        if miss then
+            print("[EggzySpinIcons] first label without an icon: " .. miss:GetFullName())
+            local parent = miss.Parent
+            local shown = 0
+            for _, d in ipairs(parent and parent:GetDescendants() or {}) do
+                shown += 1
+                if shown > 15 then break end
+                print("[EggzySpinIcons]   " .. d.ClassName .. " " .. d.Name .. ((d:IsA("ImageLabel") or d:IsA("ImageButton")) and (" Image=" .. d.Image .. " size=" .. tostring(d.AbsoluteSize)) or ""))
+            end
+        end
+    end
+    return map
 end
 
 function T3.spinTargetCount(kind)
@@ -6764,6 +6908,7 @@ function T3.buildSpinnerCard(key, order)
         local c = T3.spinTargetCount(kind)
         head.Text = (open and "▴  " or "▾  ") .. "Wanted (" .. c .. "): " .. (c == 0 and "none picked" or kind.text)
     end
+    local S_ROW = Config.Spinner.IconSize + 6 -- row height, a little taller than the icon
     local function rebuild()
         for _, ch in ipairs(list:GetChildren()) do
             if ch:IsA("TextButton") or ch:IsA("TextLabel") then ch:Destroy() end
@@ -6782,11 +6927,23 @@ function T3.buildSpinnerCard(key, order)
         local all = {}
         for _, nm in ipairs(extra) do all[#all + 1] = nm end
         for _, nm in ipairs(names) do all[#all + 1] = nm end
-        if why then
+        local icons = T3.spinIcons()
+        local iconHave = 0
+        for _, nm in ipairs(all) do
+            if icons[T3.spinNormalize(nm)] then iconHave += 1 end
+        end
+        local msgs = {}
+        if why then msgs[#msgs + 1] = tostring(why) end
+        if #all > 0 and iconHave < #all then
+            msgs[#msgs + 1] = "icons found for " .. iconHave .. " of " .. #all .. " (they are copied from the game's bag rows, details in EggzyHub_log.txt)"
+        end
+        if #msgs > 0 then
             local note = Instance.new("TextLabel")
-            note.Size = UDim2.new(1, 0, 0, 20)
+            note.Size = UDim2.new(1, 0, 0, 0)
+            note.AutomaticSize = Enum.AutomaticSize.Y
+            note.TextWrapped = true
             note.BackgroundTransparency = 1
-            note.Text = "  list not complete: " .. tostring(why)
+            note.Text = "  note: " .. table.concat(msgs, " | ")
             note.TextColor3 = Theme.TextDim
             note.Font = Enum.Font.Gotham
             note.TextSize = 11
@@ -6797,9 +6954,9 @@ function T3.buildSpinnerCard(key, order)
         for i, nm in ipairs(all) do
             local n = T3.spinNormalize(nm)
             local b = Instance.new("TextButton")
-            b.Size = UDim2.new(1, 0, 0, 24)
+            b.Size = UDim2.new(1, 0, 0, S_ROW)
             b.BorderSizePixel = 0
-            b.Text = "  " .. nm
+            b.Text = nm
             b.Font = Enum.Font.GothamMedium
             b.TextSize = 12
             b.TextXAlignment = Enum.TextXAlignment.Left
@@ -6807,6 +6964,21 @@ function T3.buildSpinnerCard(key, order)
             b.LayoutOrder = i
             b.Parent = list
             Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
+            local rowPad = Instance.new("UIPadding", b)
+            rowPad.PaddingLeft = UDim.new(0, Config.Spinner.IconSize + 10)
+            local ic = icons[n]
+            if ic then
+                local img = Instance.new("ImageLabel")
+                img.Size = UDim2.fromOffset(Config.Spinner.IconSize, Config.Spinner.IconSize)
+                img.Position = UDim2.new(0, -(Config.Spinner.IconSize + 6), 0.5, -Config.Spinner.IconSize / 2)
+                img.BackgroundTransparency = 1
+                img.Image = ic.image
+                img.ImageRectOffset = ic.offset
+                img.ImageRectSize = ic.size
+                img.ImageColor3 = ic.color
+                img.ScaleType = Enum.ScaleType.Fit
+                img.Parent = b
+            end
             local function paint()
                 local on = kind.targets[n] == true
                 b.BackgroundColor3 = on and Theme.On or Theme.Surface
