@@ -84,10 +84,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.221-spin-off-button",
+    BuildNote = "v1.7.222-spin-settle",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 221 },
+    Version = { Tweaks = 222 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -6139,6 +6139,8 @@ Config.Spinner = {
     SaveFile   = "EggzySpinner.txt", -- executor workspace file for the saved settings
     ResumeWait = 600,       -- seconds a resume keeps waiting for your data (statz) to load after the hub starts; long on purpose, so a slow menu load never leaves a spinner off (uncalibrated)
     ResumeDelay = 3,        -- seconds between the data being there and the first resumed spin (uncalibrated)
+    SettleMax    = 45,      -- seconds a resume waits for statz.spins to become a real number (above 0 and unchanged); statz.spins exists as 0 before your data loads, so "found" is not "loaded" (uncalibrated)
+    SettleStable = 3,       -- seconds the spin count must stay unchanged and above 0 to count as loaded (uncalibrated)
     ResetAtFloor = true,    -- when the spin count reaches your stop-at number without a wanted name: reset (teleport to the menu, hub reloads, spinner resumes)
     TeleportWait = 25,      -- seconds to wait for the teleport before it reports that nothing happened (uncalibrated)
     Pause      = 1.0,       -- seconds between spins (uncalibrated)
@@ -7098,6 +7100,20 @@ function T3.buildSpinnerCard(key, order)
     return card
 end
 
+-- statz.spins is there (as 0) before the server has filled in your data, so a resume that reads it right away sees 0 spins, stops with "0 spins left" and saves itself OFF.
+-- Wait until the count is above 0 and has stayed unchanged for SettleStable seconds; after SettleMax seconds give up and report what it read (a real 0 is possible, that is unverified).
+function T3.spinSettle()
+    local S = Config.Spinner
+    local t0, last, since = os.clock(), nil, os.clock()
+    while Alive and os.clock() - t0 < S.SettleMax do
+        local n = T3.spinCount()
+        if n ~= last then last = n; since = os.clock() end
+        if n ~= nil and n > 0 and os.clock() - since >= S.SettleStable then return n, true end
+        task.wait(0.5)
+    end
+    return T3.spinCount(), false
+end
+
 function T3.spinResume(key)
     local S = Config.Spinner
     local kind = S.Kinds[key]
@@ -7115,6 +7131,10 @@ function T3.spinResume(key)
             print("[EggzySpinner] " .. kind.label .. ": " .. kind.status)
             return
         end
+        local settledN, settled = T3.spinSettle()
+        print(string.format("[EggzySpinner] %s: spin count read %s after the restart (%s)", kind.label, tostring(settledN),
+            settled and "stable and above 0" or ("never became a stable number above 0 within " .. S.SettleMax .. " s")))
+        if not (Alive and kind.wantEnabled) then return end
         task.wait(S.ResumeDelay)
         if Alive and kind.wantEnabled and not State.Spinner[key] then
             print("[EggzySpinner] " .. kind.label .. ": resuming after the restart (it was ON when the hub stopped)")
@@ -7189,20 +7209,22 @@ T3.spinResume("bloodline")
 task.spawn(function()
     local t0 = os.clock()
     while Alive and T3.spinCount() == nil and os.clock() - t0 < Config.Spinner.ResumeWait do task.wait(1) end
-    local now = T3.spinCount()
+    if not Alive or T3.spinCount() == nil then return end
+    local now, settled = T3.spinSettle()
     if not Alive or now == nil then return end
     local meta = T3.spinMeta
     if meta.resetflag then
         local base = meta.joinspins
         if base then
-            T3.spinResetNote = string.format("after reset: %d spins now, %d at your first join, %s",
-                now, base, now >= base and "RESTORED" or ("NOT restored (" .. (base - now) .. " still missing)"))
+            T3.spinResetNote = string.format("after reset: %d spins now (%s), %d at your first join, %s",
+                now, settled and "stable" or "never settled above 0", base, now >= base and "RESTORED" or ("NOT restored (" .. (base - now) .. " still missing)"))
         else
-            T3.spinResetNote = string.format("after reset: %d spins now (no first-join number was saved before)", now)
+            T3.spinResetNote = string.format("after reset: %d spins now (%s; no first-join number was saved before)", now, settled and "stable" or "never settled above 0")
         end
+        print("[EggzySpinner] " .. T3.spinResetNote .. " (spins were " .. tostring(meta.resetfrom) .. " when the reset started)")
         meta.resetflag = false
         meta.resetfrom = nil
-    elseif meta.joinjob ~= tostring(game.JobId) then
+    elseif meta.joinjob ~= tostring(game.JobId) and settled then
         meta.joinspins = now
         meta.joinjob = tostring(game.JobId)
     end
