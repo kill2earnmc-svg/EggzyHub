@@ -84,10 +84,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.202-spin-reset-band",
+    BuildNote = "v1.7.203-spin-save-data",
     -- Shown on the Home page: every 10 tweaks = 1 on the left of the dot, the remainder on the right (33 tweaks -> 3.3).
     -- Counting starts from the last build number so far (113 -> 11.3); add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 202 },
+    Version = { Tweaks = 203 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -6243,6 +6243,12 @@ Config.Spinner = {
     BandRemote = "startevent", -- LocalPlayer.<BandRemote>, must be a RemoteEvent
     BandArgs   = { "band", "\128" }, -- both arguments, exactly as the working script sends them; "\128" is the single byte 128 (Luau decimal escape)
     BandWait   = 0,            -- seconds between the band call and the teleport; 0 = one frame, like the working script's bare wait()
+    -- Save data button. Source: the same working DogeHub V2 capture (WrenchLoadSpy, its "Save Spins Data" -> Yes path and its Stepped save watcher), which does
+    --   LocalPlayer.startevent:FireServer("band", "Eye") ; notify ; wait(1) ; LocalPlayer.startevent:FireServer("arenateleport", 5451410109)
+    -- and its notice calls 5451410109 "My Home". DERIVED, not verified here: that this keeps the current spin results on this build (what the server does with "Eye" was not seen).
+    SaveArgs         = { "band", "Eye" },
+    SaveWait         = 1,                          -- seconds between the save call and the teleport (the working script's wait(1))
+    SaveTeleportArgs = { "arenateleport", 5451410109 }, -- game's own teleport call to My Home; the 5451410109 is the argument the working script sends, not a place I confirmed
     Kinds = {
         -- call.args receives the slot's value name ("kg2", "element3", ...) and returns the argument list
         element = {
@@ -6580,6 +6586,43 @@ function T3.resetSpinner(key)
     T3.spinRollback(key, "button pressed")
 end
 
+-- Save data: stops both spinners (saved as OFF, so nothing resumes spinning), sends the keep call, waits, then the game's own teleport to My Home.
+-- The hub is not re-queued: My Home is a different place and the spin results are what you wanted to keep.
+function T3.spinSaveData(key)
+    local S = Config.Spinner
+    local kind = S.Kinds[key]
+    if T3.spinRollingBack or T3.spinSaving then return false end
+    local rem = LocalPlayer:FindFirstChild(S.BandRemote)
+    if not rem then kind.status = "can't save: LocalPlayer." .. tostring(S.BandRemote) .. " not found (not teleporting)"; return false end
+    if not rem:IsA("RemoteEvent") then kind.status = "can't save: LocalPlayer." .. tostring(S.BandRemote) .. " is a " .. rem.ClassName .. ", not a RemoteEvent (not teleporting)"; return false end
+    T3.spinSaving = true
+    if State.SpinnerStopAll then pcall(State.SpinnerStopAll) end
+    T3.spinMeta.resetflag = false
+    T3.spinMeta.resetfrom = nil
+    T3.spinSave()
+    kind.status = "saving: spinners stopped, keep call sent, teleporting to My Home in " .. tostring(S.SaveWait) .. " s"
+    local okS, errS = pcall(function() rem:FireServer(table.unpack(S.SaveArgs)) end)
+    if not okS then
+        T3.spinSaving = false
+        kind.status = "can't save: the keep call failed: " .. tostring(errS) .. " (not teleporting, spinners are stopped)"
+        return false
+    end
+    task.spawn(function()
+        task.wait(S.SaveWait)
+        local okT, errT = pcall(function() rem:FireServer(table.unpack(S.SaveTeleportArgs)) end)
+        if not okT then
+            T3.spinSaving = false
+            kind.status = "keep call sent, but the My Home teleport call failed: " .. tostring(errT) .. " (leave the server by hand to finish the save)"
+            return
+        end
+        task.delay(S.TeleportWait, function()
+            T3.spinSaving = false
+            if Alive then kind.status = "keep call sent; the My Home teleport did not happen within " .. S.TeleportWait .. " s (leave the server by hand to finish the save)" end
+        end)
+    end)
+    return true
+end
+
 function T3.buildSpinnerCard(key, order)
     local kind = Config.Spinner.Kinds[key]
     local card, body = createCard(spinnerPage, kind.label, order)
@@ -6720,6 +6763,22 @@ function T3.buildSpinnerCard(key, order)
         T3.resetSpinner(key)
     end)
 
+    local saveBtn = Instance.new("TextButton")
+    saveBtn.Size = UDim2.new(1, 0, 0, 28)
+    saveBtn.BackgroundColor3 = Theme.Surface
+    saveBtn.BorderSizePixel = 0
+    saveBtn.AutoButtonColor = true
+    saveBtn.Text = "Save data (keep results + go to My Home)"
+    saveBtn.TextColor3 = Theme.Text
+    saveBtn.Font = Enum.Font.GothamMedium
+    saveBtn.TextSize = 12
+    saveBtn.LayoutOrder = 10
+    saveBtn.Parent = body
+    Instance.new("UICorner", saveBtn).CornerRadius = UDim.new(0, 6)
+    saveBtn.MouseButton1Click:Connect(function()
+        T3.spinSaveData(key)
+    end)
+
     local lbl = Instance.new("TextLabel")
     lbl.Name = "SpinnerStatus"
     lbl.Size = UDim2.new(1, 0, 0, 80)
@@ -6730,7 +6789,7 @@ function T3.buildSpinnerCard(key, order)
     lbl.Font = Enum.Font.Gotham
     lbl.TextSize = 11
     lbl.TextColor3 = Theme.TextDim
-    lbl.LayoutOrder = 10
+    lbl.LayoutOrder = 11
     lbl.Text = "status: idle"
     lbl.Parent = body
     task.spawn(function()
