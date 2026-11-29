@@ -84,10 +84,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.228-nav-order",
+    BuildNote = "v1.7.229-no-quest-check",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 228 },
+    Version = { Tweaks = 229 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -194,16 +194,6 @@ local Config = {
             RoundGap      = 0.3,
             MaxFails      = 3,          -- consecutive failed rounds before talking to the mentor again
             Poll          = 0.1,
-        },
-        QuestCheck = {                   -- after talking for the NEXT quest (2, 3, 4): did the game really hand it over? if not, redo the previous quest's input and talk again
-            Enabled = true,
-            Redo    = true,              -- v1.7.182 judged at 12 s, but the game hands the quest over about 30 s after the talk (from you), so it read "not taken" too early; now it waits for the change
-            Wait    = 60,                -- seconds after the talk to keep waiting for the quest to change before it counts as not taken (uncalibrated: you saw about 30 s)
-            Settle  = 2,                 -- seconds between "quest taken" and the first input (uncalibrated)
-            File    = "EggzyQuestCheck.txt", -- every check writes what changed on screen and in your data between the talk and now; send this file to find the real signal
-            Retries = 2,                 -- from you: redo the previous quest's input twice (each redo is followed by a new talk and a new check, so it stops as soon as the quest is taken)
-            Gui     = "RPGQuest",        -- ASSUMED, unverified: the quest screen under PlayerGui whose texts change when a quest is handed over (found by script grep: it holds the treejump scripts). If it is missing the check reports "unknown" and never redoes anything
-            MaxLines = 400,              -- texts read from that screen per check
         },
         QuestSnapshotFile = "EggzyQuestSnapshot.txt", -- written after every talk and in the fight server; shows what the game exposes about the current quest
         Training5 = {                    -- quest 5: mentor fight in the other server
@@ -2484,130 +2474,6 @@ function T3.questSnapshot(tag)
     if Config.Debug then print("[EggzyMentor] quest snapshot saved: " .. tostring(tag)) end
 end
 
--- Quest-taken check (UNVERIFIED): the game's own "current quest" value is not known, so this compares a fingerprint of the quest screen texts
--- (Config.Mentor.QuestCheck.Gui) and the direct values under LocalPlayer.statz taken right before and ~12 s after talking to the mentor.
--- Same fingerprint = the talk changed nothing = the next quest was not handed over. Missing screen = "unknown" (never triggers a redo).
-function T3.questFingerprint()
-    local qc = Config.Mentor.QuestCheck
-    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-    local gui = pg and pg:FindFirstChild(qc.Gui)
-    if not gui then return nil, "PlayerGui." .. tostring(qc.Gui) .. " not found" end
-    local lines, n = {}, 0
-    if gui:IsA("ScreenGui") then lines[#lines + 1] = "gui.Enabled=" .. tostring(gui.Enabled) end
-    for _, d in ipairs(gui:GetDescendants()) do
-        if n >= qc.MaxLines then break end
-        if d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox") then
-            n += 1
-            lines[#lines + 1] = "gui " .. d:GetFullName():gsub("^.-" .. qc.Gui .. "%.", "") .. " vis=" .. tostring(d.Visible) .. " = " .. d.Text:sub(1, 120)
-        end
-    end
-    local statz = LocalPlayer:FindFirstChild("statz")
-    if statz then
-        for _, v in ipairs(statz:GetChildren()) do
-            if v:IsA("ValueBase") then lines[#lines + 1] = "statz." .. v.Name .. " = " .. tostring(v.Value) end
-        end
-    end
-    table.sort(lines)
-    return table.concat(lines, "\n"), nil
-end
-
--- returns "taken", "not" or "unknown", plus a short reason for the console
-function T3.questTaken(before, beforeWhy)
-    local after, afterWhy = T3.questFingerprint()
-    if before == nil or after == nil then
-        return "unknown", beforeWhy or afterWhy or "no fingerprint"
-    end
-    if before == after then
-        return "not", "quest screen and statz are identical before and after talking"
-    end
-    local was = {}
-    for line in before:gmatch("[^\n]+") do was[line] = true end
-    local diff = {}
-    for line in after:gmatch("[^\n]+") do
-        if not was[line] and #diff < 3 then diff[#diff + 1] = line:sub(1, 100) end
-    end
-    return "taken", "changed: " .. (#diff > 0 and table.concat(diff, " | ") or "a line disappeared")
-end
-
--- Wide before/after view used only to LOG what a quest hand-over changes (visible texts, player attributes, statz values). Not used for the verdict.
-T3.wideNoise = { "changestring", "movevector", "mousetarget", "cooldown" }
-function T3.wideSnapshot()
-    local set, n = {}, 0
-    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-    if pg then
-        for _, d in ipairs(pg:GetDescendants()) do
-            if n >= 900 then break end
-            if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Visible and d.Text ~= "" then
-                n += 1
-                local rel = d:GetFullName():gsub("^.-PlayerGui%.", "")
-                set["gui " .. rel .. " = " .. d.Text:sub(1, 100)] = true
-            end
-        end
-    end
-    for k, v in pairs(LocalPlayer:GetAttributes()) do
-        set["attr " .. tostring(k) .. " = " .. tostring(v)] = true
-    end
-    local statz = LocalPlayer:FindFirstChild("statz")
-    if statz then
-        local c = 0
-        for _, v in ipairs(statz:GetDescendants()) do
-            if c >= 600 then break end
-            if v:IsA("ValueBase") then
-                c += 1
-                local rel = v:GetFullName():gsub("^.-statz%.", "")
-                set["statz." .. rel .. " = " .. tostring(v.Value)] = true
-            end
-        end
-    end
-    for _, v in ipairs(LocalPlayer:GetChildren()) do
-        if v:IsA("ValueBase") then set["player." .. v.Name .. " = " .. tostring(v.Value)] = true end
-    end
-    return set
-end
-
-function T3.wideDiff(before, after)
-    local function noisy(line)
-        local l = line:lower()
-        for _, w in ipairs(T3.wideNoise) do
-            if l:find(w, 1, true) then return true end
-        end
-        return false
-    end
-    local KEYS = { "quest", "mission", "training", "amount", "sensei", "mentor", "kunai", "tree", "jump", "m1", "punch" }
-    local function rank(line)
-        local l = line:lower()
-        for i, w in ipairs(KEYS) do
-            if l:find(w, 1, true) then return i end
-        end
-        return #KEYS + 1
-    end
-    local onlyB, onlyA = {}, {}
-    for line in pairs(before) do if not after[line] and not noisy(line) then onlyB[#onlyB + 1] = line end end
-    for line in pairs(after) do if not before[line] and not noisy(line) then onlyA[#onlyA + 1] = line end end
-    local function order(a, b)
-        local ra, rb = rank(a), rank(b)
-        if ra ~= rb then return ra < rb end
-        return a < b
-    end
-    table.sort(onlyB, order)
-    table.sort(onlyA, order)
-    return onlyB, onlyA
-end
-
-T3.checkLog = {}
-function T3.logQuestCheck(n, verdict, why, onlyB, onlyA)
-    local out = { string.format("== quest %d check %s: %s (%s)", n, os.date("%X"), verdict, why) }
-    out[#out + 1] = "-- gone since the talk:"
-    for i, l in ipairs(onlyB) do if i <= 60 then out[#out + 1] = "  " .. l end end
-    out[#out + 1] = "-- new since the talk:"
-    for i, l in ipairs(onlyA) do if i <= 60 then out[#out + 1] = "  " .. l end end
-    T3.checkLog[#T3.checkLog + 1] = table.concat(out, "\n")
-    if writefile then pcall(writefile, Config.Mentor.QuestCheck.File, table.concat(T3.checkLog, "\n\n")) end
-    print(string.format("[EggzyMentor] quest %d check: %d lines gone, %d new since the talk (top ones below, all in %s)", n, #onlyB, #onlyA, Config.Mentor.QuestCheck.File))
-    for i = 1, math.min(6, #onlyB) do print("[EggzyMentor]   gone: " .. onlyB[i]) end
-    for i = 1, math.min(6, #onlyA) do print("[EggzyMentor]   new:  " .. onlyA[i]) end
-end
-
 -- Progress: which training the chain is on, kept in ProgressFile so leaving and rejoining continues where you were.
 -- A training that was interrupted restarts from its beginning (the count inside it is not saved).
 function T3.loadProgress()
@@ -2867,47 +2733,6 @@ task.spawn(function()
             MentorInfo.phase = "paused (grind)"
         elseif os.clock() >= nextAt then
             pcall(function()
-                local pc = T3.pendingCheck
-                if pc and (phase == "m1" or phase == "t2" or phase == "t3") and pc.mission == m.Mission then
-                    local n = pc.mission
-                    local verdict, why = T3.questTaken(pc.before, pc.why)
-                    local waited = os.clock() - pc.talkAt
-                    if verdict == "not" and waited < m.QuestCheck.Wait then
-                        -- the hand-over comes late (about 30 s), so keep looking instead of judging at 12 s; no input is sent until the quest changed
-                        MentorInfo.phase = string.format("waiting for quest %d to be taken (%d s)", n, waited)
-                        nextAt = os.clock() + 1
-                        return
-                    end
-                    T3.pendingCheck = nil
-                    why = string.format("%s; %.0f s after the talk", why, waited)
-                    T3.redos = T3.redos or {}
-                    local used = T3.redos[n] or 0
-                    print(string.format("[EggzyMentor] quest %d check: %s (%s)", n, verdict, why))
-                    if pc.wide then
-                        local onlyB, onlyA = T3.wideDiff(pc.wide, T3.wideSnapshot())
-                        T3.logQuestCheck(n, verdict, why, onlyB, onlyA)
-                    end
-                    if verdict == "taken" then
-                        nextAt = os.clock() + m.QuestCheck.Settle
-                        T3.redos[n] = 0
-                        return
-                    end
-                    if verdict == "not" and not m.QuestCheck.Redo then
-                        print("[EggzyMentor] redo is off (QuestCheck.Redo = false): continuing with the training")
-                    elseif verdict == "not" and used < m.QuestCheck.Retries then
-                        T3.redos[n] = used + 1
-                        local prev = n - 1
-                        m.Mission = prev
-                        phase, presses, t2Fails = (prev == 2 and "t2") or (prev == 3 and "t3") or "m1", 0, 0
-                        MentorInfo.phase = string.format("quest %d not taken: redoing training %d (%d/%d)", n, prev, used + 1, m.QuestCheck.Retries)
-                        print("[EggzyMentor] " .. MentorInfo.phase)
-                        nextAt = os.clock() + 0.5
-                        return
-                    elseif verdict == "not" then
-                        print(string.format("[EggzyMentor] quest %d still not taken after %d redos: continuing with training %d anyway", n, used, n))
-                    end
-                    T3.redos[n] = 0
-                end
                 if m.Mission >= 6 then
                     local okN, nm = pcall(detectMentorName)
                     if okN and nm and T3.progressName and T3.progressName ~= "" and nm ~= T3.progressName then
@@ -2947,17 +2772,8 @@ task.spawn(function()
                     end
                     if remote then
                         stopFaceLock()
-                        -- only the talk that follows a finished training is "the next quest" (a talk that retries a failed training must not be checked)
-                        local wantCheck = m.QuestCheck.Enabled and m.Mission >= 2 and m.Mission <= 4 and m.Mission == (T3.completed or 0) + 1
-                        local fpBefore, fpWhy
-                        local wideBefore
-                        if wantCheck then
-                            fpBefore, fpWhy = T3.questFingerprint()
-                            wideBefore = T3.wideSnapshot()
-                        end
                         local ok = pcall(function() remote:FireServer(LocalPlayer) end)
                         if ok then
-                            T3.pendingCheck = wantCheck and { mission = m.Mission, before = fpBefore, why = fpWhy, wide = wideBefore, talkAt = os.clock() } or nil
                             local tagMission = m.Mission
                             task.delay(2, function() pcall(T3.questSnapshot, "2 s after talking, hub training " .. tagMission) end)
                             phase, presses = (m.Mission == 2 and "t2") or ((m.Mission == 3 or m.Mission == 4) and "t3") or (m.Mission == 5 and "t5wait") or "m1", 0
