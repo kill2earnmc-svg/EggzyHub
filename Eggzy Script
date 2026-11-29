@@ -84,10 +84,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.199-reset-leaves",
+    BuildNote = "v1.7.200-spin-rollback",
     -- Shown on the Home page: every 10 tweaks = 1 on the left of the dot, the remainder on the right (33 tweaks -> 3.3).
     -- Counting starts from the last build number so far (113 -> 11.3); add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 199 },
+    Version = { Tweaks = 200 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -6202,7 +6202,10 @@ end
 -- UNVERIFIED: that "spins" is the counter both kinds use, how fast the server accepts spins, and how long a slot value takes to update after a spin.
 -- Saved settings: names, picked slots, the stop-at spin count and the ON/OFF state are written to the executor workspace (Config.Spinner.SaveFile) every time
 -- you change them, and read back when the hub runs again. A spinner that was ON when the script died (rejoin, server hop) turns itself back on; one that
--- you turned OFF, that hit the stop-at count, or that found its names is saved as OFF, so it never resumes spinning for nothing.
+-- you turned OFF or that found its names is saved as OFF, so it never resumes spinning for nothing.
+-- Reset (button, or automatically when the spin count reaches the stop-at number without a wanted name): the hub queues itself with queue_on_teleport (same reload
+-- source the mentor uses, or an armed EggzyLoader), keeps the settings saved as they are, and teleports you to a new server of this place (the menu), where the
+-- game loads your saved player data again. UNVERIFIED: that this brings your spent spins back (it depends on when the game saves them).
 createNavButton("Spinner", 7, "◐")
 local spinnerPage = createPage("Spinner")
 
@@ -6213,8 +6216,8 @@ Config.Spinner = {
     SaveFile   = "EggzySpinner.txt", -- executor workspace file for the saved settings
     ResumeWait = 60,        -- seconds a resume waits for your data (statz) to load after the hub starts (uncalibrated)
     ResumeDelay = 3,        -- seconds between the data being there and the first resumed spin (uncalibrated)
-    ResetLeave = "kick",    -- what "Reset saved data" does after clearing: "kick" (LocalPlayer:Kick), "shutdown" (game:Shutdown, closes the client), "rejoin" (teleport to a new server of this place) or "none"
-    ResetKickMessage = "EggzyHub: saved data reset, rejoin now",
+    ResetAtFloor = true,    -- when the spin count reaches your stop-at number without a wanted name: reset (teleport to the menu, hub reloads, spinner resumes)
+    TeleportWait = 25,      -- seconds to wait for the teleport before it reports that nothing happened (uncalibrated)
     Pause      = 1.0,       -- seconds between spins (uncalibrated)
     ResultWait = 5,         -- seconds to wait for the spin count to drop or the slot to change after a call (uncalibrated)
     SlotGap    = 0.25,      -- seconds between the spin calls of different slots inside one round (uncalibrated)
@@ -6419,7 +6422,14 @@ function T3.startSpinner(key)
             local spins = T3.spinCount()
             if spins == nil then return finish("stopped: LocalPlayer.statz." .. S.SpinsName .. " not found") end
             local budget = spins - kind.keep
-            if budget <= 0 then return finish(string.format("stopped at %d spins left (your stop-at is %d), saved as OFF", spins, kind.keep)) end
+            if budget <= 0 then
+                if S.ResetAtFloor and spun > 0 then
+                    if T3.spinRollback(key, string.format("%d spins left, stop-at %d, no wanted name", spins, kind.keep)) then return end
+                    return finish(string.format("stopped at %d spins left (stop-at %d) and could not reset: %s", spins, kind.keep, tostring(kind.status)))
+                end
+                return finish(string.format("stopped at %d spins left (your stop-at is %d)%s, saved as OFF", spins, kind.keep,
+                    spun == 0 and ", nothing spun this run so a reset would not bring spins back" or ""))
+            end
 
             -- one round: spin every picked slot that does not hold a wanted name yet, never going below the stop-at count
             local sent, sendErr = {}, nil
@@ -6467,33 +6477,52 @@ function T3.startSpinner(key)
     end)
 end
 
-function T3.resetSpinner(key)
+function T3.spinRollback(key, why)
     local S = Config.Spinner
     local kind = S.Kinds[key]
-    T3.stopSpinner(key)
-    kind.text = ""
-    kind.targets = {}
-    kind.keep = 0
-    kind.needAll = false
-    for i = 1, S.Slots do kind.slots[i] = (i == 1) end
-    if kind.box then kind.box.Text = "" end
-    if kind.keepBox then kind.keepBox.Text = "0" end
-    if kind.paintSlot then
-        for i = 1, S.Slots do
-            if kind.paintSlot[i] then kind.paintSlot[i]() end
-        end
+    if T3.spinRollingBack then return false end
+    local okG, genv = pcall(getgenv)
+    local armed = okG and genv and genv.EggzyLoaderActive
+    if not armed then
+        local q = queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport)
+        if not q then kind.status = "can't reset: this executor has no queue_on_teleport (not teleporting)"; return false end
+        local loader, note = T3.findReloadLoader()
+        if not loader then kind.status = "can't reset: " .. tostring(note) .. " (not teleporting)"; return false end
+        local code = table.concat({
+            'if getgenv().EggzySpinPayloadJob == game.JobId then return end',
+            'getgenv().EggzySpinPayloadJob = game.JobId',
+            'repeat task.wait() until game:IsLoaded() and game:GetService("Players").LocalPlayer',
+            'pcall(function()',
+            loader,
+            'end)',
+        }, "\n")
+        local okQ, errQ = pcall(q, code)
+        if not okQ then kind.status = "can't reset: queue_on_teleport failed: " .. tostring(errQ); return false end
+    end
+    T3.spinRollingBack = true
+    -- stop every spin loop, but keep the ON flags of the ones that were running so the reloaded hub resumes them
+    for _, k in ipairs({ "element", "bloodline" }) do
+        if State.Spinner[k] then S.Kinds[k].wantEnabled = true end
+        State.Spinner[k] = false
+        T3.spinRun[k] += 1
     end
     T3.spinSave()
-    kind.status = "saved data reset: names cleared, slot 1 only, stop-at 0, OFF"
-    -- the settings file is already written above, so a rejoin never resumes spinning; now leave right away
-    local mode = S.ResetLeave
-    if mode == "kick" then
-        pcall(function() LocalPlayer:Kick(S.ResetKickMessage) end)
-    elseif mode == "shutdown" then
-        pcall(function() game:Shutdown() end)
-    elseif mode == "rejoin" then
-        pcall(function() game:GetService("TeleportService"):Teleport(game.PlaceId, LocalPlayer) end)
+    kind.status = "resetting (" .. tostring(why) .. "): teleporting to the menu, the hub reloads there"
+    local okT, errT = pcall(function() game:GetService("TeleportService"):Teleport(game.PlaceId, LocalPlayer) end)
+    if not okT then
+        T3.spinRollingBack = false
+        kind.status = "teleport failed: " .. tostring(errT)
+        return false
     end
+    task.delay(S.TeleportWait, function()
+        T3.spinRollingBack = false
+        if Alive then kind.status = "the teleport did not happen within " .. S.TeleportWait .. " s" end
+    end)
+    return true
+end
+
+function T3.resetSpinner(key)
+    T3.spinRollback(key, "button pressed")
 end
 
 function T3.buildSpinnerCard(key, order)
@@ -6625,7 +6654,7 @@ function T3.buildSpinnerCard(key, order)
     resetBtn.BackgroundColor3 = Theme.Surface
     resetBtn.BorderSizePixel = 0
     resetBtn.AutoButtonColor = true
-    resetBtn.Text = "Reset saved data + leave server"
+    resetBtn.Text = "Reset data (back to menu + reload)"
     resetBtn.TextColor3 = Theme.Text
     resetBtn.Font = Enum.Font.GothamMedium
     resetBtn.TextSize = 12
