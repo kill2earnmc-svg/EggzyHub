@@ -84,10 +84,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.192-cursor",
+    BuildNote = "v1.7.193-cursor-cal",
     -- Shown on the Home page: every 10 tweaks = 1 on the left of the dot, the remainder on the right (33 tweaks -> 3.3).
     -- Counting starts from the last build number so far (113 -> 11.3); add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 192 },
+    Version = { Tweaks = 193 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -6125,18 +6125,23 @@ end
 -- ===================== CUSTOM CURSOR =====================
 -- A dot that replaces the mouse arrow while you are in the menu, and goes back to the normal cursor in a map.
 -- The dot is drawn here (a round Frame), it is NOT the game's own dot: I have no capture of how Shindo Life draws it, so size and colors are guesses in Config.Cursor.
--- ASSUMED, unverified: "in a map" means your Character has a "combat" child (seen in your character captures); "in the menu" means it does not.
--- Whether the menu really has no "combat" is unknown: the status line under the toggles prints what the check sees, so one look in the menu and one in a map settles it.
--- If the check is wrong, set Config.Cursor.MenuTest = function() return <true when in the menu> end, or use "Ignore menu check" to see the dot anywhere.
+-- How "in the menu" is decided (nothing about the menu was captured, so it learns it from you):
+--   1. Calibrated (best): stand in the menu and press "Mark: I'm in the menu", then be in a map and press "Mark: I'm in a map". It saves which PlayerGui screens
+--      (and the visible frames directly under them) exist only in the menu, and from then on the dot shows while any of them is open. Saved in Config.Cursor.CalFile.
+--   2. Not calibrated: ASSUMED that a Character with a "combat" child (seen in your character captures) means you are in a map. Unverified for the menu.
+-- Config.Cursor.MenuTest = function() return <true while in the menu> end overrides both. "Ignore menu check" shows the dot anywhere (test aid).
 Config.Cursor = {
     Size             = 8,                          -- dot diameter in pixels (guess)
     Color            = Color3.fromRGB(255, 255, 255),
     Outline          = Color3.fromRGB(0, 0, 0),
     OutlineThickness = 1,
     MenuTest         = nil,                        -- optional: function() return true end while you are in the menu
+    CalFile          = "EggzyCursorCal.txt",       -- executor workspace file for the two marks
 }
 State.CursorOn = false
 State.CursorIgnoreMenu = false
+T3.cursorCal = { menu = nil, map = nil }  -- sets of keys: "Screen" and "Screen/Child"
+T3.cursorShown = false
 
 function T3.cursorProbe()
     local char = LocalPlayer.Character
@@ -6150,14 +6155,100 @@ function T3.cursorProbe()
     }
 end
 
+function T3.cursorGuiSet()
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if not pg then return nil, 0 end
+    local set, n = {}, 0
+    for _, g in ipairs(pg:GetChildren()) do
+        if g:IsA("ScreenGui") and g.Enabled then
+            set[g.Name] = true
+            n += 1
+            for _, c in ipairs(g:GetChildren()) do
+                if c:IsA("GuiObject") and c.Visible then
+                    set[g.Name .. "/" .. c.Name] = true
+                    n += 1
+                end
+            end
+        end
+    end
+    return set, n
+end
+
+function T3.cursorKeyOn(pg, key)
+    local gname, cname = key:match("^(.-)/(.+)$")
+    local g = pg:FindFirstChild(gname or key)
+    if not (g and g:IsA("ScreenGui") and g.Enabled) then return false end
+    if not cname then return true end
+    local c = g:FindFirstChild(cname)
+    return c ~= nil and c:IsA("GuiObject") and c.Visible
+end
+
+function T3.cursorRecalc()
+    T3.cursorMenuOnly, T3.cursorMapOnly = nil, nil
+    local cal = T3.cursorCal
+    if not (cal.menu and cal.map) then return end
+    local mo, po = {}, {}
+    for k in pairs(cal.menu) do if not cal.map[k] then mo[#mo + 1] = k end end
+    for k in pairs(cal.map) do if not cal.menu[k] then po[#po + 1] = k end end
+    table.sort(mo)
+    table.sort(po)
+    T3.cursorMenuOnly, T3.cursorMapOnly = mo, po
+end
+
+function T3.cursorSaveCal()
+    if not writefile then return false end
+    local lines = {}
+    for _, which in ipairs({ "menu", "map" }) do
+        local set = T3.cursorCal[which]
+        if set then
+            local keys = {}
+            for k in pairs(set) do keys[#keys + 1] = k end
+            table.sort(keys)
+            lines[#lines + 1] = which .. "=" .. table.concat(keys, "|")
+        end
+    end
+    return pcall(writefile, Config.Cursor.CalFile, table.concat(lines, "\n"))
+end
+
+function T3.cursorLoadCal()
+    if not (isfile and readfile) then return end
+    local okE, exists = pcall(isfile, Config.Cursor.CalFile)
+    if not okE or not exists then return end
+    local okR, txt = pcall(readfile, Config.Cursor.CalFile)
+    if not okR or type(txt) ~= "string" then return end
+    for line in txt:gmatch("[^\r\n]+") do
+        local which, list = line:match("^(%a+)=(.*)$")
+        if which == "menu" or which == "map" then
+            local set = {}
+            for k in list:gmatch("[^|]+") do set[k] = true end
+            T3.cursorCal[which] = set
+        end
+    end
+    T3.cursorRecalc()
+end
+
 function T3.cursorInMenu()
     local test = Config.Cursor.MenuTest
     if type(test) == "function" then
         local ok, res = pcall(test)
         if ok then return res == true, "custom test" end
     end
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    local mo, po = T3.cursorMenuOnly, T3.cursorMapOnly
+    if pg and mo and #mo > 0 then
+        for _, k in ipairs(mo) do
+            if T3.cursorKeyOn(pg, k) then return true, "calibrated: " .. k .. " is open" end
+        end
+        return false, "calibrated: no menu-only screen is open"
+    end
+    if pg and po and #po > 0 then
+        for _, k in ipairs(po) do
+            if T3.cursorKeyOn(pg, k) then return false, "calibrated: " .. k .. " (map) is open" end
+        end
+        return true, "calibrated: no map-only screen is open"
+    end
     local p = T3.cursorProbe()
-    return not p.combat, "no combat folder on the character"
+    return not p.combat, "not calibrated, using: no combat folder"
 end
 
 function T3.cursorStop()
@@ -6174,6 +6265,7 @@ end
 
 do
     local C = Config.Cursor
+    T3.cursorLoadCal()
     local cg = Instance.new("ScreenGui")
     cg.Name = "EggzyCursor"
     cg.ResetOnSpawn = false
@@ -6204,6 +6296,7 @@ do
         if State.CursorOn == true then
             show = State.CursorIgnoreMenu == true or T3.cursorInMenu()
         end
+        T3.cursorShown = show
         if show then
             T3.cursorHidden = true
             UserInputService.MouseIconEnabled = false
@@ -6227,8 +6320,40 @@ do
         State.CursorIgnoreMenu = v
     end)
 
+    local function makeButton(text, order, fn)
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.new(1, 0, 0, 28)
+        b.BackgroundColor3 = Theme.Surface
+        b.BorderSizePixel = 0
+        b.AutoButtonColor = true
+        b.Text = text
+        b.TextColor3 = Theme.Text
+        b.Font = Enum.Font.GothamMedium
+        b.TextSize = 12
+        b.LayoutOrder = order
+        b.Parent = body
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+        b.MouseButton1Click:Connect(fn)
+    end
+    local function mark(which)
+        local set, n = T3.cursorGuiSet()
+        if not set then T3.cursorNote = "marking failed: no PlayerGui yet"; return end
+        T3.cursorCal[which] = set
+        T3.cursorRecalc()
+        T3.cursorSaveCal()
+        T3.cursorNote = string.format("marked %s (%d screens/frames seen)", which, n)
+    end
+    makeButton("Mark: I'm in the menu", 3, function() mark("menu") end)
+    makeButton("Mark: I'm in a map", 4, function() mark("map") end)
+    makeButton("Clear marks", 5, function()
+        T3.cursorCal = { menu = nil, map = nil }
+        T3.cursorRecalc()
+        T3.cursorSaveCal()
+        T3.cursorNote = "marks cleared"
+    end)
+
     local lbl = Instance.new("TextLabel")
-    lbl.Size = UDim2.new(1, 0, 0, 48)
+    lbl.Size = UDim2.new(1, 0, 0, 100)
     lbl.BackgroundTransparency = 1
     lbl.TextWrapped = true
     lbl.TextXAlignment = Enum.TextXAlignment.Left
@@ -6236,15 +6361,32 @@ do
     lbl.Font = Enum.Font.Gotham
     lbl.TextSize = 11
     lbl.TextColor3 = Theme.TextDim
-    lbl.LayoutOrder = 3
+    lbl.LayoutOrder = 6
     lbl.Text = "cursor: off"
     lbl.Parent = body
+    local function list(t)
+        if not t or #t == 0 then return "-" end
+        local out = {}
+        for i = 1, math.min(#t, 4) do out[i] = t[i] end
+        return table.concat(out, ", ") .. (#t > 4 and (" +" .. (#t - 4)) or "")
+    end
     task.spawn(function()
         while lbl.Parent and Alive do
             local inMenu, why = T3.cursorInMenu()
             local p = T3.cursorProbe()
-            lbl.Text = string.format("in menu: %s (%s)\nchar=%s combat=%s camera=%s mouse=%s",
-                inMenu and "yes" or "no", why, tostring(p.char), tostring(p.combat), p.camera, p.mouse)
+            local lines = {
+                string.format("in menu: %s (%s)", inMenu and "yes" or "no", why),
+                string.format("dot: %s   toggle: %s", T3.cursorShown and "showing" or "hidden", State.CursorOn and "on" or "off"),
+                string.format("char=%s combat=%s camera=%s mouse=%s", tostring(p.char), tostring(p.combat), p.camera, p.mouse),
+            }
+            if T3.cursorMenuOnly then
+                lines[#lines + 1] = "menu-only: " .. list(T3.cursorMenuOnly)
+                lines[#lines + 1] = "map-only: " .. list(T3.cursorMapOnly)
+            else
+                lines[#lines + 1] = "not calibrated: mark the menu, then mark a map" .. (T3.cursorCal.menu and " (menu marked)" or "") .. (T3.cursorCal.map and " (map marked)" or "")
+            end
+            if T3.cursorNote then lines[#lines + 1] = T3.cursorNote end
+            lbl.Text = table.concat(lines, "\n")
             task.wait(0.25)
         end
     end)
