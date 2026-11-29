@@ -84,10 +84,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.200-spin-rollback",
+    BuildNote = "v1.7.202-spin-reset-band",
     -- Shown on the Home page: every 10 tweaks = 1 on the left of the dot, the remainder on the right (33 tweaks -> 3.3).
     -- Counting starts from the last build number so far (113 -> 11.3); add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 200 },
+    Version = { Tweaks = 202 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -6123,18 +6123,22 @@ end
 
 -- ===================== CUSTOM CURSOR =====================
 -- A dot drawn at the mouse position next to your normal arrow, everywhere (menu and maps), always on, no toggle. It is drawn here (a round Frame), it is NOT the game's own dot:
--- size and colors are guesses in Config.Cursor. The arrow is left alone (if the game hides it in a map, it stays hidden); Config.Cursor.HideArrow = true hides it, Enabled = false turns the dot off.
+-- size and colors are guesses in Config.Cursor. The normal arrow is forced visible every frame (the game hid it in maps), after the game's own scripts ran;
+-- Config.Cursor.ForceArrow = false leaves the game in charge of the arrow, HideArrow = true makes the dot replace it, Enabled = false turns the dot off.
 Config.Cursor = {
     Enabled          = true,
-    HideArrow        = false,                      -- true = the dot replaces the arrow (the previous behavior)
+    ForceArrow       = true,                       -- keep the normal arrow visible (clears MouseIcon too, in case the game hides it with a blank image)
+    HideArrow        = false,                      -- true = the dot replaces the arrow
     Size             = 8,                          -- dot diameter in pixels (guess)
     Color            = Color3.fromRGB(255, 255, 255),
     Outline          = Color3.fromRGB(0, 0, 0),
     OutlineThickness = 1,
 }
+T3.CURSOR_BIND = "EggzyCursor"
 
 function T3.cursorStop()
     Config.Cursor.Enabled = false
+    pcall(function() RunService:UnbindFromRenderStep(T3.CURSOR_BIND) end)
     if T3.cursorHidden then
         T3.cursorHidden = false
         pcall(function() UserInputService.MouseIconEnabled = true end)
@@ -6171,12 +6175,16 @@ do
     stroke.Thickness = C.OutlineThickness
     stroke.Parent = dot
 
-    track(RunService.RenderStepped:Connect(function()
+    local function apply()
         if not Alive then return end
         if C.Enabled then
             if C.HideArrow then
                 T3.cursorHidden = true
                 UserInputService.MouseIconEnabled = false
+            elseif C.ForceArrow then
+                T3.cursorHidden = false
+                UserInputService.MouseIconEnabled = true
+                if UserInputService.MouseIcon ~= "" then UserInputService.MouseIcon = "" end
             elseif T3.cursorHidden then
                 T3.cursorHidden = false
                 UserInputService.MouseIconEnabled = true
@@ -6191,7 +6199,10 @@ do
                 UserInputService.MouseIconEnabled = true
             end
         end
-    end))
+    end
+    -- last in the render step, and again on Heartbeat: whatever the game's own scripts did to the cursor this frame, this runs after them
+    RunService:BindToRenderStep(T3.CURSOR_BIND, Enum.RenderPriority.Last.Value, apply)
+    track(RunService.Heartbeat:Connect(apply))
 end
 
 -- ===================== SPINNER =====================
@@ -6205,7 +6216,9 @@ end
 -- you turned OFF or that found its names is saved as OFF, so it never resumes spinning for nothing.
 -- Reset (button, or automatically when the spin count reaches the stop-at number without a wanted name): the hub queues itself with queue_on_teleport (same reload
 -- source the mentor uses, or an armed EggzyLoader), keeps the settings saved as they are, and teleports you to a new server of this place (the menu), where the
--- game loads your saved player data again. UNVERIFIED: that this brings your spent spins back (it depends on when the game saves them).
+-- game loads your saved player data again. Before the teleport it sends LocalPlayer.startevent:FireServer("band", "\128"), copied from the working DogeHub V2 reset
+-- (Config.Spinner.BandRemote / BandArgs / BandWait); without it the game saves the spent spins on leave and the reset gives nothing back.
+-- UNVERIFIED on this build: that the band call is what makes the spins come back (the after-reset line on the Spinner card reports RESTORED or NOT restored).
 createNavButton("Spinner", 7, "◐")
 local spinnerPage = createPage("Spinner")
 
@@ -6223,6 +6236,13 @@ Config.Spinner = {
     SlotGap    = 0.25,      -- seconds between the spin calls of different slots inside one round (uncalibrated)
     Quiet      = 1.0,       -- a round counts as finished once the spin count and the spun slots stayed unchanged this long (uncalibrated)
     MaxFails   = 3,         -- spins in a row with no visible result before it stops
+    -- Reset save-block call. Source: the working DogeHub V2 capture (WrenchLoadSpy #3, its "Reset Spins NOW" button and its Auto Rejoin path), which does
+    --   LocalPlayer.startevent:FireServer("band", "\128") ; wait() ; TeleportService:Teleport(game.PlaceId, LocalPlayer)
+    -- and only sends ("band", "Eye") on its separate "Save Spins Data" path. DERIVED, not verified here: what the server does with "band" is read from how the
+    -- working script uses it (sent only on reset, spent spins come back after the rejoin); no server-side code was seen.
+    BandRemote = "startevent", -- LocalPlayer.<BandRemote>, must be a RemoteEvent
+    BandArgs   = { "band", "\128" }, -- both arguments, exactly as the working script sends them; "\128" is the single byte 128 (Luau decimal escape)
+    BandWait   = 0,            -- seconds between the band call and the teleport; 0 = one frame, like the working script's bare wait()
     Kinds = {
         -- call.args receives the slot's value name ("kg2", "element3", ...) and returns the argument list
         element = {
@@ -6239,6 +6259,7 @@ Config.Spinner = {
 }
 State.Spinner = { element = false, bloodline = false }
 T3.spinRun = { element = 0, bloodline = 0 }
+T3.spinMeta = { joinspins = nil, joinjob = nil, resetflag = false, resetfrom = nil } -- saved in the same file: spin count at your first normal join, and a pending-reset marker
 
 function T3.spinNormalize(s)
     return (tostring(s):lower():gsub("[^%w]", ""))
@@ -6271,6 +6292,11 @@ function T3.spinSave()
     local S = Config.Spinner
     if not writefile then T3.spinSaveNote = "saving is off: this executor has no writefile"; return false end
     local lines = { "version=1" }
+    local meta = T3.spinMeta
+    if meta.joinspins then lines[#lines + 1] = "joinspins=" .. tostring(meta.joinspins) end
+    if meta.joinjob then lines[#lines + 1] = "joinjob=" .. tostring(meta.joinjob) end
+    lines[#lines + 1] = "resetflag=" .. (meta.resetflag and "1" or "0")
+    if meta.resetfrom then lines[#lines + 1] = "resetfrom=" .. tostring(meta.resetfrom) end
     for _, key in ipairs({ "element", "bloodline" }) do
         local kind = S.Kinds[key]
         local bits = {}
@@ -6294,6 +6320,15 @@ function T3.spinLoad()
     local okR, txt = pcall(readfile, S.SaveFile)
     if not okR or type(txt) ~= "string" then return false end
     for line in txt:gmatch("[^\r\n]+") do
+        local mk, mv = line:match("^(%w+)=(.*)$")
+        if mk == "joinspins" or mk == "resetfrom" then
+            local n = tonumber(mv)
+            if n and n >= 0 and n < 1e9 then T3.spinMeta[mk] = n end
+        elseif mk == "joinjob" then
+            T3.spinMeta.joinjob = mv
+        elseif mk == "resetflag" then
+            T3.spinMeta.resetflag = (mv == "1")
+        end
         local key, field, val = line:match("^(%w+)%.(%w+)=(.*)$")
         local kind = key and S.Kinds[key]
         if kind then
@@ -6481,6 +6516,10 @@ function T3.spinRollback(key, why)
     local S = Config.Spinner
     local kind = S.Kinds[key]
     if T3.spinRollingBack then return false end
+    -- The reset only works when the band call goes out right before the teleport, so check the remote first and refuse to teleport without it.
+    local bandRem = LocalPlayer:FindFirstChild(S.BandRemote)
+    if not bandRem then kind.status = "can't reset: LocalPlayer." .. tostring(S.BandRemote) .. " not found (not teleporting)"; return false end
+    if not bandRem:IsA("RemoteEvent") then kind.status = "can't reset: LocalPlayer." .. tostring(S.BandRemote) .. " is a " .. bandRem.ClassName .. ", not a RemoteEvent (not teleporting)"; return false end
     local okG, genv = pcall(getgenv)
     local armed = okG and genv and genv.EggzyLoaderActive
     if not armed then
@@ -6501,17 +6540,33 @@ function T3.spinRollback(key, why)
     end
     T3.spinRollingBack = true
     -- stop every spin loop, but keep the ON flags of the ones that were running so the reloaded hub resumes them
+    local flagged = {}
     for _, k in ipairs({ "element", "bloodline" }) do
-        if State.Spinner[k] then S.Kinds[k].wantEnabled = true end
+        if State.Spinner[k] then S.Kinds[k].wantEnabled = true; flagged[#flagged + 1] = k end
         State.Spinner[k] = false
         T3.spinRun[k] += 1
     end
+    local spinsAtReset = T3.spinCount()
+    -- Band call first, with the loops already stopped so no spin can slip in after it, then the one-frame gap, then the teleport.
+    local okB, errB = pcall(function() bandRem:FireServer(table.unpack(S.BandArgs)) end)
+    if not okB then
+        for _, k in ipairs(flagged) do S.Kinds[k].wantEnabled = false end
+        T3.spinRollingBack = false
+        kind.status = "can't reset: the band call failed: " .. tostring(errB) .. " (not teleporting, spinners are stopped)"
+        return false
+    end
+    task.wait(S.BandWait)
+    T3.spinMeta.resetflag = true
+    T3.spinMeta.resetfrom = spinsAtReset
     T3.spinSave()
-    kind.status = "resetting (" .. tostring(why) .. "): teleporting to the menu, the hub reloads there"
+    kind.status = "resetting (" .. tostring(why) .. "): band call sent, teleporting to the menu, the hub reloads there"
     local okT, errT = pcall(function() game:GetService("TeleportService"):Teleport(game.PlaceId, LocalPlayer) end)
     if not okT then
+        T3.spinMeta.resetflag = false
+        T3.spinMeta.resetfrom = nil
+        T3.spinSave()
         T3.spinRollingBack = false
-        kind.status = "teleport failed: " .. tostring(errT)
+        kind.status = "teleport failed AFTER the band call was sent: " .. tostring(errT) .. " (press reset again to retry; the spinners stay off)"
         return false
     end
     task.delay(S.TeleportWait, function()
@@ -6667,7 +6722,7 @@ function T3.buildSpinnerCard(key, order)
 
     local lbl = Instance.new("TextLabel")
     lbl.Name = "SpinnerStatus"
-    lbl.Size = UDim2.new(1, 0, 0, 64)
+    lbl.Size = UDim2.new(1, 0, 0, 80)
     lbl.BackgroundTransparency = 1
     lbl.TextWrapped = true
     lbl.TextXAlignment = Enum.TextXAlignment.Left
@@ -6693,7 +6748,9 @@ function T3.buildSpinnerCard(key, order)
             end
             local spins = T3.spinCount()
             lines[2] = "slots (* = picked): " .. (#parts > 0 and table.concat(parts, "  ") or "?") .. "   spins: " .. (spins ~= nil and tostring(spins) or "?")
-            if T3.spinSaveNote then lines[3] = T3.spinSaveNote end
+            if T3.spinMeta.joinspins then lines[2] = lines[2] .. "   at first join: " .. tostring(T3.spinMeta.joinspins) end
+            if T3.spinSaveNote then lines[#lines + 1] = T3.spinSaveNote end
+            if T3.spinResetNote then lines[#lines + 1] = T3.spinResetNote end
             lbl.Text = table.concat(lines, "\n")
             task.wait(0.5)
         end
@@ -6729,6 +6786,31 @@ T3.buildSpinnerCard("element", 1)
 T3.buildSpinnerCard("bloodline", 2)
 T3.spinResume("element")
 T3.spinResume("bloodline")
+
+-- Spin count at your first normal join (a different server than the saved one, and no reset pending) is kept as the baseline; after a reset the reloaded hub
+-- compares your spins with it and says whether the reset really gave them back.
+task.spawn(function()
+    local t0 = os.clock()
+    while Alive and T3.spinCount() == nil and os.clock() - t0 < Config.Spinner.ResumeWait do task.wait(1) end
+    local now = T3.spinCount()
+    if not Alive or now == nil then return end
+    local meta = T3.spinMeta
+    if meta.resetflag then
+        local base = meta.joinspins
+        if base then
+            T3.spinResetNote = string.format("after reset: %d spins now, %d at your first join, %s",
+                now, base, now >= base and "RESTORED" or ("NOT restored (" .. (base - now) .. " still missing)"))
+        else
+            T3.spinResetNote = string.format("after reset: %d spins now (no first-join number was saved before)", now)
+        end
+        meta.resetflag = false
+        meta.resetfrom = nil
+    elseif meta.joinjob ~= tostring(game.JobId) then
+        meta.joinspins = now
+        meta.joinjob = tostring(game.JobId)
+    end
+    T3.spinSave()
+end)
 
 setPage("Home")
 
