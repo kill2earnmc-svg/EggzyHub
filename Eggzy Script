@@ -1,3 +1,6 @@
+-- EggzyHubSolo.lua: the whole EggzyHub carried inside this one file, so it can queue itself after a server teleport
+-- (same idea as your auto-relog script, whose payload is a string inside itself). Run THIS file; nothing else is needed.
+getgenv().EggzyHubSourceText = [[
 -- ============================================================================
 -- EggzyHub.lua (client-side Luau) — Full Production Build (Optimized & Cleaned)
 -- Updated: Strict boundary-detection with non-overlapping Y ranges for all regions.
@@ -84,10 +87,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.193-cursor-cal",
+    BuildNote = "v1.7.194-cursor-default-on",
     -- Shown on the Home page: every 10 tweaks = 1 on the left of the dot, the remainder on the right (33 tweaks -> 3.3).
     -- Counting starts from the last build number so far (113 -> 11.3); add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 193 },
+    Version = { Tweaks = 194 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -6138,8 +6141,8 @@ Config.Cursor = {
     MenuTest         = nil,                        -- optional: function() return true end while you are in the menu
     CalFile          = "EggzyCursorCal.txt",       -- executor workspace file for the two marks
 }
-State.CursorOn = false
-State.CursorIgnoreMenu = false
+State.CursorOn = true           -- on by default, as you asked
+State.CursorIgnoreMenu = true  -- on by default: the dot shows everywhere (turn this off to use the menu-only check)
 T3.cursorCal = { menu = nil, map = nil }  -- sets of keys: "Screen" and "Screen/Child"
 T3.cursorShown = false
 
@@ -6911,3 +6914,6 @@ end)
 pcall(T3.collectorResume)
 pcall(T3.autoBuyResume)
 print("[EggzyHub] Loaded successfully.")
+
+]]
+loadstring(getgenv().EggzyHubSourceText)()
