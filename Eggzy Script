@@ -1,6 +1,3 @@
--- EggzyHubSolo.lua: the whole EggzyHub carried inside this one file, so it can queue itself after a server teleport
--- (same idea as your auto-relog script, whose payload is a string inside itself). Run THIS file; nothing else is needed.
-getgenv().EggzyHubSourceText = [[
 -- ============================================================================
 -- EggzyHub.lua (client-side Luau) — Full Production Build (Optimized & Cleaned)
 -- Updated: Strict boundary-detection with non-overlapping Y ranges for all regions.
@@ -87,10 +84,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.194-cursor-default-on",
+    BuildNote = "v1.7.197-spin-stop-any",
     -- Shown on the Home page: every 10 tweaks = 1 on the left of the dot, the remainder on the right (33 tweaks -> 3.3).
     -- Counting starts from the last build number so far (113 -> 11.3); add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 194 },
+    Version = { Tweaks = 197 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -1544,7 +1541,6 @@ local function panic()
     State.BlockBug = false
     if State.Spinner then State.Spinner.element = false; State.Spinner.bloodline = false end
     if State.SpinnerStopAll then pcall(State.SpinnerStopAll) end
-    State.CursorOn = false
     forceReleaseInputs()
     pcall(function()
         local tb = UserInputService:GetFocusedTextBox()
@@ -6126,136 +6122,18 @@ do
 end
 
 -- ===================== CUSTOM CURSOR =====================
--- A dot that replaces the mouse arrow while you are in the menu, and goes back to the normal cursor in a map.
--- The dot is drawn here (a round Frame), it is NOT the game's own dot: I have no capture of how Shindo Life draws it, so size and colors are guesses in Config.Cursor.
--- How "in the menu" is decided (nothing about the menu was captured, so it learns it from you):
---   1. Calibrated (best): stand in the menu and press "Mark: I'm in the menu", then be in a map and press "Mark: I'm in a map". It saves which PlayerGui screens
---      (and the visible frames directly under them) exist only in the menu, and from then on the dot shows while any of them is open. Saved in Config.Cursor.CalFile.
---   2. Not calibrated: ASSUMED that a Character with a "combat" child (seen in your character captures) means you are in a map. Unverified for the menu.
--- Config.Cursor.MenuTest = function() return <true while in the menu> end overrides both. "Ignore menu check" shows the dot anywhere (test aid).
+-- A dot that replaces the mouse arrow everywhere (menu and maps), always on, no toggle. It is drawn here (a round Frame), it is NOT the game's own dot:
+-- size and colors are guesses in Config.Cursor. Closing the hub brings the normal arrow back; Config.Cursor.Enabled = false turns the dot off.
 Config.Cursor = {
+    Enabled          = true,
     Size             = 8,                          -- dot diameter in pixels (guess)
     Color            = Color3.fromRGB(255, 255, 255),
     Outline          = Color3.fromRGB(0, 0, 0),
     OutlineThickness = 1,
-    MenuTest         = nil,                        -- optional: function() return true end while you are in the menu
-    CalFile          = "EggzyCursorCal.txt",       -- executor workspace file for the two marks
 }
-State.CursorOn = true           -- on by default, as you asked
-State.CursorIgnoreMenu = true  -- on by default: the dot shows everywhere (turn this off to use the menu-only check)
-T3.cursorCal = { menu = nil, map = nil }  -- sets of keys: "Screen" and "Screen/Child"
-T3.cursorShown = false
-
-function T3.cursorProbe()
-    local char = LocalPlayer.Character
-    local hasChar = char ~= nil and char.Parent ~= nil
-    local cam = workspace.CurrentCamera
-    return {
-        char   = hasChar,
-        combat = hasChar and char:FindFirstChild("combat") ~= nil,
-        camera = cam and tostring(cam.CameraType) or "?",
-        mouse  = tostring(UserInputService.MouseBehavior),
-    }
-end
-
-function T3.cursorGuiSet()
-    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-    if not pg then return nil, 0 end
-    local set, n = {}, 0
-    for _, g in ipairs(pg:GetChildren()) do
-        if g:IsA("ScreenGui") and g.Enabled then
-            set[g.Name] = true
-            n += 1
-            for _, c in ipairs(g:GetChildren()) do
-                if c:IsA("GuiObject") and c.Visible then
-                    set[g.Name .. "/" .. c.Name] = true
-                    n += 1
-                end
-            end
-        end
-    end
-    return set, n
-end
-
-function T3.cursorKeyOn(pg, key)
-    local gname, cname = key:match("^(.-)/(.+)$")
-    local g = pg:FindFirstChild(gname or key)
-    if not (g and g:IsA("ScreenGui") and g.Enabled) then return false end
-    if not cname then return true end
-    local c = g:FindFirstChild(cname)
-    return c ~= nil and c:IsA("GuiObject") and c.Visible
-end
-
-function T3.cursorRecalc()
-    T3.cursorMenuOnly, T3.cursorMapOnly = nil, nil
-    local cal = T3.cursorCal
-    if not (cal.menu and cal.map) then return end
-    local mo, po = {}, {}
-    for k in pairs(cal.menu) do if not cal.map[k] then mo[#mo + 1] = k end end
-    for k in pairs(cal.map) do if not cal.menu[k] then po[#po + 1] = k end end
-    table.sort(mo)
-    table.sort(po)
-    T3.cursorMenuOnly, T3.cursorMapOnly = mo, po
-end
-
-function T3.cursorSaveCal()
-    if not writefile then return false end
-    local lines = {}
-    for _, which in ipairs({ "menu", "map" }) do
-        local set = T3.cursorCal[which]
-        if set then
-            local keys = {}
-            for k in pairs(set) do keys[#keys + 1] = k end
-            table.sort(keys)
-            lines[#lines + 1] = which .. "=" .. table.concat(keys, "|")
-        end
-    end
-    return pcall(writefile, Config.Cursor.CalFile, table.concat(lines, "\n"))
-end
-
-function T3.cursorLoadCal()
-    if not (isfile and readfile) then return end
-    local okE, exists = pcall(isfile, Config.Cursor.CalFile)
-    if not okE or not exists then return end
-    local okR, txt = pcall(readfile, Config.Cursor.CalFile)
-    if not okR or type(txt) ~= "string" then return end
-    for line in txt:gmatch("[^\r\n]+") do
-        local which, list = line:match("^(%a+)=(.*)$")
-        if which == "menu" or which == "map" then
-            local set = {}
-            for k in list:gmatch("[^|]+") do set[k] = true end
-            T3.cursorCal[which] = set
-        end
-    end
-    T3.cursorRecalc()
-end
-
-function T3.cursorInMenu()
-    local test = Config.Cursor.MenuTest
-    if type(test) == "function" then
-        local ok, res = pcall(test)
-        if ok then return res == true, "custom test" end
-    end
-    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-    local mo, po = T3.cursorMenuOnly, T3.cursorMapOnly
-    if pg and mo and #mo > 0 then
-        for _, k in ipairs(mo) do
-            if T3.cursorKeyOn(pg, k) then return true, "calibrated: " .. k .. " is open" end
-        end
-        return false, "calibrated: no menu-only screen is open"
-    end
-    if pg and po and #po > 0 then
-        for _, k in ipairs(po) do
-            if T3.cursorKeyOn(pg, k) then return false, "calibrated: " .. k .. " (map) is open" end
-        end
-        return true, "calibrated: no map-only screen is open"
-    end
-    local p = T3.cursorProbe()
-    return not p.combat, "not calibrated, using: no combat folder"
-end
 
 function T3.cursorStop()
-    State.CursorOn = false
+    Config.Cursor.Enabled = false
     if T3.cursorHidden then
         T3.cursorHidden = false
         pcall(function() UserInputService.MouseIconEnabled = true end)
@@ -6268,7 +6146,6 @@ end
 
 do
     local C = Config.Cursor
-    T3.cursorLoadCal()
     local cg = Instance.new("ScreenGui")
     cg.Name = "EggzyCursor"
     cg.ResetOnSpawn = false
@@ -6295,12 +6172,7 @@ do
 
     track(RunService.RenderStepped:Connect(function()
         if not Alive then return end
-        local show = false
-        if State.CursorOn == true then
-            show = State.CursorIgnoreMenu == true or T3.cursorInMenu()
-        end
-        T3.cursorShown = show
-        if show then
+        if C.Enabled then
             T3.cursorHidden = true
             UserInputService.MouseIconEnabled = false
             local pos = UserInputService:GetMouseLocation()
@@ -6314,89 +6186,10 @@ do
             end
         end
     end))
-
-    local card, body = createCard(miscPage, "Custom Cursor", 2)
-    createToggle(body, "Dot Cursor (menu only)", 1, function() return State.CursorOn == true end, function(v)
-        State.CursorOn = v
-    end)
-    createToggle(body, "Ignore menu check (test)", 2, function() return State.CursorIgnoreMenu == true end, function(v)
-        State.CursorIgnoreMenu = v
-    end)
-
-    local function makeButton(text, order, fn)
-        local b = Instance.new("TextButton")
-        b.Size = UDim2.new(1, 0, 0, 28)
-        b.BackgroundColor3 = Theme.Surface
-        b.BorderSizePixel = 0
-        b.AutoButtonColor = true
-        b.Text = text
-        b.TextColor3 = Theme.Text
-        b.Font = Enum.Font.GothamMedium
-        b.TextSize = 12
-        b.LayoutOrder = order
-        b.Parent = body
-        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-        b.MouseButton1Click:Connect(fn)
-    end
-    local function mark(which)
-        local set, n = T3.cursorGuiSet()
-        if not set then T3.cursorNote = "marking failed: no PlayerGui yet"; return end
-        T3.cursorCal[which] = set
-        T3.cursorRecalc()
-        T3.cursorSaveCal()
-        T3.cursorNote = string.format("marked %s (%d screens/frames seen)", which, n)
-    end
-    makeButton("Mark: I'm in the menu", 3, function() mark("menu") end)
-    makeButton("Mark: I'm in a map", 4, function() mark("map") end)
-    makeButton("Clear marks", 5, function()
-        T3.cursorCal = { menu = nil, map = nil }
-        T3.cursorRecalc()
-        T3.cursorSaveCal()
-        T3.cursorNote = "marks cleared"
-    end)
-
-    local lbl = Instance.new("TextLabel")
-    lbl.Size = UDim2.new(1, 0, 0, 100)
-    lbl.BackgroundTransparency = 1
-    lbl.TextWrapped = true
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.TextYAlignment = Enum.TextYAlignment.Top
-    lbl.Font = Enum.Font.Gotham
-    lbl.TextSize = 11
-    lbl.TextColor3 = Theme.TextDim
-    lbl.LayoutOrder = 6
-    lbl.Text = "cursor: off"
-    lbl.Parent = body
-    local function list(t)
-        if not t or #t == 0 then return "-" end
-        local out = {}
-        for i = 1, math.min(#t, 4) do out[i] = t[i] end
-        return table.concat(out, ", ") .. (#t > 4 and (" +" .. (#t - 4)) or "")
-    end
-    task.spawn(function()
-        while lbl.Parent and Alive do
-            local inMenu, why = T3.cursorInMenu()
-            local p = T3.cursorProbe()
-            local lines = {
-                string.format("in menu: %s (%s)", inMenu and "yes" or "no", why),
-                string.format("dot: %s   toggle: %s", T3.cursorShown and "showing" or "hidden", State.CursorOn and "on" or "off"),
-                string.format("char=%s combat=%s camera=%s mouse=%s", tostring(p.char), tostring(p.combat), p.camera, p.mouse),
-            }
-            if T3.cursorMenuOnly then
-                lines[#lines + 1] = "menu-only: " .. list(T3.cursorMenuOnly)
-                lines[#lines + 1] = "map-only: " .. list(T3.cursorMapOnly)
-            else
-                lines[#lines + 1] = "not calibrated: mark the menu, then mark a map" .. (T3.cursorCal.menu and " (menu marked)" or "") .. (T3.cursorCal.map and " (map marked)" or "")
-            end
-            if T3.cursorNote then lines[#lines + 1] = T3.cursorNote end
-            lbl.Text = table.concat(lines, "\n")
-            task.wait(0.25)
-        end
-    end)
 end
 
 -- ===================== SPINNER =====================
--- Auto Element Spinner and Auto Bloodline Spinner: pick the slots to spin, type the names you want, and every picked slot is spun until it holds one of them.
+-- Auto Element Spinner and Auto Bloodline Spinner: pick the slots to spin, type the names you want, and all picked slots are spun together, round after round, until one of them holds a wanted name (or, with "every picked slot" on, until all of them do).
 -- Spin call, captured with WrenchSpy.lua on your session: LocalPlayer.startevent:FireServer("spin", "kg1".."kg4") for bloodlines and
 -- LocalPlayer.startevent:FireServer("spin", "element1".."element4") for elements. Slot values: LocalPlayer.statz.main.kg1..4 / element1..4
 -- (StringValue, internal names like "chaos" and "dokutengoku"). Spin count: LocalPlayer.statz.spins (IntValue).
@@ -6416,12 +6209,13 @@ Config.Spinner = {
     ResumeDelay = 3,        -- seconds between the data being there and the first resumed spin (uncalibrated)
     Pause      = 1.0,       -- seconds between spins (uncalibrated)
     ResultWait = 5,         -- seconds to wait for the spin count to drop or the slot to change after a call (uncalibrated)
-    SlotWait   = 1.5,       -- after the spin count dropped, seconds to wait for the slot value to change (uncalibrated)
+    SlotGap    = 0.25,      -- seconds between the spin calls of different slots inside one round (uncalibrated)
+    Quiet      = 1.0,       -- a round counts as finished once the spin count and the spun slots stayed unchanged this long (uncalibrated)
     MaxFails   = 3,         -- spins in a row with no visible result before it stops
     Kinds = {
         -- call.args receives the slot's value name ("kg2", "element3", ...) and returns the argument list
         element = {
-            label = "Element Spinner", prefix = "element", targets = {}, text = "", keep = 0, status = "idle",
+            label = "Element Spinner", prefix = "element", targets = {}, text = "", keep = 0, needAll = false, status = "idle",
             slots = { true, false, false, false },  -- default: slot 1 only (spins are a cost, you pick the rest)
             call = { remote = "startevent", args = function(slotName) return { "spin", slotName } end },
         },
@@ -6473,6 +6267,7 @@ function T3.spinSave()
         lines[#lines + 1] = key .. ".targets=" .. (tostring(kind.text):gsub("[\r\n]", " "))
         lines[#lines + 1] = key .. ".slots=" .. table.concat(bits)
         lines[#lines + 1] = key .. ".keep=" .. tostring(kind.keep)
+        lines[#lines + 1] = key .. ".needall=" .. (kind.needAll and "1" or "0")
         lines[#lines + 1] = key .. ".enabled=" .. ((State.Spinner[key] == true or kind.wantEnabled == true) and "1" or "0")
     end
     local ok, err = pcall(writefile, S.SaveFile, table.concat(lines, "\n"))
@@ -6500,6 +6295,8 @@ function T3.spinLoad()
             elseif field == "keep" then
                 local n = tonumber(val)
                 if n and n == n and n >= 0 and n < 1e9 then kind.keep = math.floor(n) end
+            elseif field == "needall" then
+                kind.needAll = (val == "1")
             elseif field == "enabled" then
                 kind.wantEnabled = (val == "1")
             end
@@ -6588,62 +6385,98 @@ function T3.startSpinner(key)
     end
     task.spawn(function()
         local fails, spun = 0, 0
-        local function slotNow(i)
-            local s = T3.spinReadSlots(kind)
-            return s and s[i]
-        end
         while live() do
             local slots, why = T3.spinReadSlots(kind)
             if not slots then return finish("stopped: " .. tostring(why)) end
             local picked = T3.spinPicked(kind)
             if #picked == 0 then return finish("stopped: no slot picked") end
-            local held, target = {}, nil
+            local held, todo = {}, {}
             for _, i in ipairs(picked) do
                 local v = slots[i]
                 if v == nil then return finish("stopped: " .. kind.prefix .. i .. " has no value") end
                 if kind.targets[T3.spinNormalize(v)] then
                     held[#held + 1] = i
-                elseif not target then
-                    target = i
+                else
+                    todo[#todo + 1] = i
                 end
             end
-            if not target then
-                return finish(string.format("done: slot %s holds a wanted name (%d spins used), saved as OFF", table.concat(held, ","), spun))
+            if kind.needAll then
+                if #todo == 0 then
+                    return finish(string.format("done: every picked slot holds a wanted name (%d spins used), saved as OFF", spun))
+                end
+            elseif #held > 0 then
+                local hs = held[1]
+                return finish(string.format("done: slot %d holds %s (%d spins used), saved as OFF", hs, tostring(slots[hs]), spun))
             end
             local spins = T3.spinCount()
             if spins == nil then return finish("stopped: LocalPlayer.statz." .. S.SpinsName .. " not found") end
-            if spins <= kind.keep then return finish(string.format("stopped at %d spins left (your stop-at is %d), saved as OFF", spins, kind.keep)) end
-            local before = slots[target]
-            local okSend, errSend = T3.spinSend(kind, kind.prefix .. target)
-            if not okSend then
+            local budget = spins - kind.keep
+            if budget <= 0 then return finish(string.format("stopped at %d spins left (your stop-at is %d), saved as OFF", spins, kind.keep)) end
+
+            -- one round: spin every picked slot that does not hold a wanted name yet, never going below the stop-at count
+            local sent, sendErr = {}, nil
+            for k = 1, math.min(#todo, budget) do
+                if not live() then break end
+                local okSend, errSend = T3.spinSend(kind, kind.prefix .. todo[k])
+                if not okSend then sendErr = errSend break end
+                sent[#sent + 1] = todo[k]
+                if k < math.min(#todo, budget) then task.wait(S.SlotGap) end
+            end
+            if #sent == 0 then
                 fails += 1
-                kind.status = "spin call failed: " .. tostring(errSend)
-                if fails >= S.MaxFails then return finish("stopped: spin call failed " .. fails .. " times: " .. tostring(errSend)) end
+                kind.status = "spin call failed: " .. tostring(sendErr)
+                if fails >= S.MaxFails then return finish("stopped: spin call failed " .. fails .. " times: " .. tostring(sendErr)) end
                 task.wait(1)
             else
-                local t0, seen = os.clock(), false
+                local function snapshot()
+                    local s = T3.spinReadSlots(kind) or {}
+                    local parts = {}
+                    for _, i in ipairs(sent) do parts[#parts + 1] = tostring(s[i]) end
+                    return tostring(T3.spinCount()) .. "|" .. table.concat(parts, ",")
+                end
+                local base = snapshot()
+                local last, t0 = base, os.clock()
+                local lastChange, changed = t0, false
                 while live() and os.clock() - t0 < S.ResultWait do
-                    local now = T3.spinCount()
-                    local cur = slotNow(target)
-                    if (now ~= nil and now < spins) or (cur ~= nil and cur ~= before) then seen = true break end
+                    local cur = snapshot()
+                    if cur ~= last then last = cur; lastChange = os.clock(); changed = true end
+                    if changed and os.clock() - lastChange >= S.Quiet then break end
                     task.wait(0.1)
                 end
-                if seen then
-                    local t1 = os.clock()
-                    while live() and os.clock() - t1 < S.SlotWait and slotNow(target) == before do task.wait(0.1) end
-                    spun += 1
+                if changed then
+                    spun += #sent
                     fails = 0
-                    kind.status = string.format("spinning slot %d: %d spun, %d spins left", target, spun, T3.spinCount() or spins)
+                    kind.status = string.format("spun slot %s: %d spun, %d spins left", table.concat(sent, ","), spun, T3.spinCount() or spins)
                 else
                     fails += 1
                     if fails >= S.MaxFails then
-                        return finish(string.format("stopped: no result %d times in a row (spins stayed at %d, slot %d unchanged)", fails, spins, target))
+                        return finish(string.format("stopped: no result %d times in a row (spins stayed at %d, slots %s unchanged)", fails, spins, table.concat(sent, ",")))
                     end
                 end
                 task.wait(S.Pause)
             end
         end
     end)
+end
+
+function T3.resetSpinner(key)
+    local S = Config.Spinner
+    local kind = S.Kinds[key]
+    T3.stopSpinner(key)
+    kind.text = ""
+    kind.targets = {}
+    kind.keep = 0
+    kind.needAll = false
+    for i = 1, S.Slots do kind.slots[i] = (i == 1) end
+    if kind.box then kind.box.Text = "" end
+    if kind.keepBox then kind.keepBox.Text = "0" end
+    if kind.paintSlot then
+        for i = 1, S.Slots do
+            if kind.paintSlot[i] then kind.paintSlot[i]() end
+        end
+    end
+    T3.spinSave()
+    kind.status = "saved data reset: names cleared, slot 1 only, stop-at 0, OFF"
 end
 
 function T3.buildSpinnerCard(key, order)
@@ -6726,6 +6559,8 @@ function T3.buildSpinnerCard(key, order)
             b.Text = "Slot " .. i
         end
         paint()
+        kind.paintSlot = kind.paintSlot or {}
+        kind.paintSlot[i] = paint
         b.MouseButton1Click:Connect(function()
             kind.slots[i] = not (kind.slots[i] == true)
             paint()
@@ -6763,6 +6598,27 @@ function T3.buildSpinnerCard(key, order)
         T3.spinParseKeep(kind, keepBox.Text)
     end)
 
+    createToggle(body, "Stop only when every picked slot has one", 8, function() return kind.needAll == true end, function(v)
+        kind.needAll = v
+        T3.spinSave()
+    end)
+
+    local resetBtn = Instance.new("TextButton")
+    resetBtn.Size = UDim2.new(1, 0, 0, 28)
+    resetBtn.BackgroundColor3 = Theme.Surface
+    resetBtn.BorderSizePixel = 0
+    resetBtn.AutoButtonColor = true
+    resetBtn.Text = "Reset saved data"
+    resetBtn.TextColor3 = Theme.Text
+    resetBtn.Font = Enum.Font.GothamMedium
+    resetBtn.TextSize = 12
+    resetBtn.LayoutOrder = 9
+    resetBtn.Parent = body
+    Instance.new("UICorner", resetBtn).CornerRadius = UDim.new(0, 6)
+    resetBtn.MouseButton1Click:Connect(function()
+        T3.resetSpinner(key)
+    end)
+
     local lbl = Instance.new("TextLabel")
     lbl.Name = "SpinnerStatus"
     lbl.Size = UDim2.new(1, 0, 0, 64)
@@ -6773,7 +6629,7 @@ function T3.buildSpinnerCard(key, order)
     lbl.Font = Enum.Font.Gotham
     lbl.TextSize = 11
     lbl.TextColor3 = Theme.TextDim
-    lbl.LayoutOrder = 8
+    lbl.LayoutOrder = 10
     lbl.Text = "status: idle"
     lbl.Parent = body
     task.spawn(function()
@@ -6914,6 +6770,3 @@ end)
 pcall(T3.collectorResume)
 pcall(T3.autoBuyResume)
 print("[EggzyHub] Loaded successfully.")
-
-]]
-loadstring(getgenv().EggzyHubSourceText)()
