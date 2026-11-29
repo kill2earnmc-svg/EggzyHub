@@ -84,10 +84,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.190-spinner-slots",
+    BuildNote = "v1.7.191-spinner-save",
     -- Shown on the Home page: every 10 tweaks = 1 on the left of the dot, the remainder on the right (33 tweaks -> 3.3).
     -- Counting starts from the last build number so far (113 -> 11.3); add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 190 },
+    Version = { Tweaks = 191 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -1540,6 +1540,7 @@ end)
 local function panic()
     State.BlockBug = false
     if State.Spinner then State.Spinner.element = false; State.Spinner.bloodline = false end
+    if State.SpinnerStopAll then pcall(State.SpinnerStopAll) end
     forceReleaseInputs()
     pcall(function()
         local tb = UserInputService:GetFocusedTextBox()
@@ -6126,6 +6127,9 @@ end
 -- LocalPlayer.startevent:FireServer("spin", "element1".."element4") for elements. Slot values: LocalPlayer.statz.main.kg1..4 / element1..4
 -- (StringValue, internal names like "chaos" and "dokutengoku"). Spin count: LocalPlayer.statz.spins (IntValue).
 -- UNVERIFIED: that "spins" is the counter both kinds use, how fast the server accepts spins, and how long a slot value takes to update after a spin.
+-- Saved settings: names, picked slots, the stop-at spin count and the ON/OFF state are written to the executor workspace (Config.Spinner.SaveFile) every time
+-- you change them, and read back when the hub runs again. A spinner that was ON when the script died (rejoin, server hop) turns itself back on; one that
+-- you turned OFF, that hit the stop-at count, or that found its names is saved as OFF, so it never resumes spinning for nothing.
 createNavButton("Spinner", 7, "◐")
 local spinnerPage = createPage("Spinner")
 
@@ -6133,7 +6137,9 @@ Config.Spinner = {
     SpinsName  = "spins",   -- LocalPlayer.statz.spins
     MainName   = "main",    -- LocalPlayer.statz.main
     Slots      = 4,         -- element1..4 / kg1..4 (all four were captured)
-    KeepSpins  = 0,         -- stop when the spin count is at or below this
+    SaveFile   = "EggzySpinner.txt", -- executor workspace file for the saved settings
+    ResumeWait = 60,        -- seconds a resume waits for your data (statz) to load after the hub starts (uncalibrated)
+    ResumeDelay = 3,        -- seconds between the data being there and the first resumed spin (uncalibrated)
     Pause      = 1.0,       -- seconds between spins (uncalibrated)
     ResultWait = 5,         -- seconds to wait for the spin count to drop or the slot to change after a call (uncalibrated)
     SlotWait   = 1.5,       -- after the spin count dropped, seconds to wait for the slot value to change (uncalibrated)
@@ -6141,12 +6147,12 @@ Config.Spinner = {
     Kinds = {
         -- call.args receives the slot's value name ("kg2", "element3", ...) and returns the argument list
         element = {
-            label = "Element Spinner", prefix = "element", targets = {}, status = "idle",
+            label = "Element Spinner", prefix = "element", targets = {}, text = "", keep = 0, status = "idle",
             slots = { true, false, false, false },  -- default: slot 1 only (spins are a cost, you pick the rest)
             call = { remote = "startevent", args = function(slotName) return { "spin", slotName } end },
         },
         bloodline = {
-            label = "Bloodline Spinner", prefix = "kg", targets = {}, status = "idle",
+            label = "Bloodline Spinner", prefix = "kg", targets = {}, text = "", keep = 0, status = "idle",
             slots = { true, false, false, false },
             call = { remote = "startevent", args = function(slotName) return { "spin", slotName } end },
         },
@@ -6160,6 +6166,7 @@ function T3.spinNormalize(s)
 end
 
 function T3.spinParseTargets(kind, text)
+    kind.text = tostring(text)
     kind.targets = {}
     for word in tostring(text):gmatch("[^,;\n]+") do
         local n = T3.spinNormalize(word)
@@ -6179,6 +6186,59 @@ function T3.spinPicked(kind)
         if kind.slots[i] == true then out[#out + 1] = i end
     end
     return out
+end
+
+function T3.spinSave()
+    local S = Config.Spinner
+    if not writefile then T3.spinSaveNote = "saving is off: this executor has no writefile"; return false end
+    local lines = { "version=1" }
+    for _, key in ipairs({ "element", "bloodline" }) do
+        local kind = S.Kinds[key]
+        local bits = {}
+        for i = 1, S.Slots do bits[i] = (kind.slots[i] == true) and "1" or "0" end
+        lines[#lines + 1] = key .. ".targets=" .. (tostring(kind.text):gsub("[\r\n]", " "))
+        lines[#lines + 1] = key .. ".slots=" .. table.concat(bits)
+        lines[#lines + 1] = key .. ".keep=" .. tostring(kind.keep)
+        lines[#lines + 1] = key .. ".enabled=" .. ((State.Spinner[key] == true or kind.wantEnabled == true) and "1" or "0")
+    end
+    local ok, err = pcall(writefile, S.SaveFile, table.concat(lines, "\n"))
+    T3.spinSaveNote = ok and nil or ("saving failed: " .. tostring(err))
+    return ok
+end
+
+function T3.spinLoad()
+    local S = Config.Spinner
+    if not (isfile and readfile) then return false end
+    local okE, exists = pcall(isfile, S.SaveFile)
+    if not okE or not exists then return false end
+    local okR, txt = pcall(readfile, S.SaveFile)
+    if not okR or type(txt) ~= "string" then return false end
+    for line in txt:gmatch("[^\r\n]+") do
+        local key, field, val = line:match("^(%w+)%.(%w+)=(.*)$")
+        local kind = key and S.Kinds[key]
+        if kind then
+            if field == "targets" then
+                kind.text = val
+            elseif field == "slots" then
+                if #val == S.Slots and val:match("^[01]+$") then
+                    for i = 1, S.Slots do kind.slots[i] = (val:sub(i, i) == "1") end
+                end
+            elseif field == "keep" then
+                local n = tonumber(val)
+                if n and n == n and n >= 0 and n < 1e9 then kind.keep = math.floor(n) end
+            elseif field == "enabled" then
+                kind.wantEnabled = (val == "1")
+            end
+        end
+    end
+    return true
+end
+
+function T3.spinParseKeep(kind, text)
+    local n = tonumber((tostring(text):gsub("%s", "")))
+    if n and n == n and n >= 0 and n < 1e9 then kind.keep = math.floor(n) end
+    if kind.keepBox then kind.keepBox.Text = tostring(kind.keep) end
+    T3.spinSave()
 end
 
 function T3.spinReadSlots(kind)
@@ -6226,8 +6286,11 @@ function T3.spinSend(kind, slotName)
 end
 
 function T3.stopSpinner(key)
+    local kind = Config.Spinner.Kinds[key]
     State.Spinner[key] = false
     T3.spinRun[key] += 1
+    if kind then kind.wantEnabled = false end
+    T3.spinSave()
 end
 
 function T3.startSpinner(key)
@@ -6235,10 +6298,13 @@ function T3.startSpinner(key)
     local kind = S.Kinds[key]
     if State.Spinner[key] then return end
     if kind.box then T3.spinParseTargets(kind, kind.box.Text) end
+    if kind.keepBox then T3.spinParseKeep(kind, kind.keepBox.Text) end
     if not kind.call then kind.status = "GATED: the spin call is not set"; return end
     if T3.spinTargetCount(kind) == 0 then kind.status = "type the names you want first"; return end
     if #T3.spinPicked(kind) == 0 then kind.status = "pick at least one slot first"; return end
     State.Spinner[key] = true
+    kind.wantEnabled = true
+    T3.spinSave()
     T3.spinRun[key] += 1
     local gen = T3.spinRun[key]
     local function live() return Alive and State.Spinner[key] and T3.spinRun[key] == gen end
@@ -6268,11 +6334,11 @@ function T3.startSpinner(key)
                 end
             end
             if not target then
-                return finish(string.format("done: slot %s holds a wanted name (%d spins used)", table.concat(held, ","), spun))
+                return finish(string.format("done: slot %s holds a wanted name (%d spins used), saved as OFF", table.concat(held, ","), spun))
             end
             local spins = T3.spinCount()
             if spins == nil then return finish("stopped: LocalPlayer.statz." .. S.SpinsName .. " not found") end
-            if spins <= S.KeepSpins then return finish(string.format("stopped: %d spins left (keeping %d)", spins, S.KeepSpins)) end
+            if spins <= kind.keep then return finish(string.format("stopped at %d spins left (your stop-at is %d), saved as OFF", spins, kind.keep)) end
             local before = slots[target]
             local okSend, errSend = T3.spinSend(kind, kind.prefix .. target)
             if not okSend then
@@ -6331,7 +6397,7 @@ function T3.buildSpinnerCard(key, order)
     box.Size = UDim2.new(1, 0, 0, 28)
     box.BackgroundColor3 = Theme.Surface
     box.BorderSizePixel = 0
-    box.Text = ""
+    box.Text = kind.text or ""
     box.PlaceholderText = key == "element" and "e.g. chaos" or "e.g. dokutengoku"
     box.TextColor3 = Theme.Accent
     box.PlaceholderColor3 = Theme.TextMuted
@@ -6342,8 +6408,10 @@ function T3.buildSpinnerCard(key, order)
     box.Parent = body
     Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
     kind.box = box
+    T3.spinParseTargets(kind, box.Text)
     box.FocusLost:Connect(function()
         T3.spinParseTargets(kind, box.Text)
+        T3.spinSave()
     end)
 
     local slotHint = Instance.new("TextLabel")
@@ -6387,8 +6455,39 @@ function T3.buildSpinnerCard(key, order)
         b.MouseButton1Click:Connect(function()
             kind.slots[i] = not (kind.slots[i] == true)
             paint()
+            T3.spinSave()
         end)
     end
+
+    local keepHint = Instance.new("TextLabel")
+    keepHint.Size = UDim2.new(1, 0, 0, 16)
+    keepHint.BackgroundTransparency = 1
+    keepHint.TextXAlignment = Enum.TextXAlignment.Left
+    keepHint.Font = Enum.Font.Gotham
+    keepHint.TextSize = 11
+    keepHint.TextColor3 = Theme.TextDim
+    keepHint.Text = "Stop when spins go down to (0 = spend them all):"
+    keepHint.LayoutOrder = 6
+    keepHint.Parent = body
+
+    local keepBox = Instance.new("TextBox")
+    keepBox.Size = UDim2.new(1, 0, 0, 28)
+    keepBox.BackgroundColor3 = Theme.Surface
+    keepBox.BorderSizePixel = 0
+    keepBox.Text = tostring(kind.keep)
+    keepBox.PlaceholderText = "0"
+    keepBox.TextColor3 = Theme.Accent
+    keepBox.PlaceholderColor3 = Theme.TextMuted
+    keepBox.Font = Enum.Font.GothamMedium
+    keepBox.TextSize = 12
+    keepBox.ClearTextOnFocus = false
+    keepBox.LayoutOrder = 7
+    keepBox.Parent = body
+    Instance.new("UICorner", keepBox).CornerRadius = UDim.new(0, 6)
+    kind.keepBox = keepBox
+    keepBox.FocusLost:Connect(function()
+        T3.spinParseKeep(kind, keepBox.Text)
+    end)
 
     local lbl = Instance.new("TextLabel")
     lbl.Name = "SpinnerStatus"
@@ -6400,7 +6499,7 @@ function T3.buildSpinnerCard(key, order)
     lbl.Font = Enum.Font.Gotham
     lbl.TextSize = 11
     lbl.TextColor3 = Theme.TextDim
-    lbl.LayoutOrder = 6
+    lbl.LayoutOrder = 8
     lbl.Text = "status: idle"
     lbl.Parent = body
     task.spawn(function()
@@ -6418,6 +6517,7 @@ function T3.buildSpinnerCard(key, order)
             end
             local spins = T3.spinCount()
             lines[2] = "slots (* = picked): " .. (#parts > 0 and table.concat(parts, "  ") or "?") .. "   spins: " .. (spins ~= nil and tostring(spins) or "?")
+            if T3.spinSaveNote then lines[3] = T3.spinSaveNote end
             lbl.Text = table.concat(lines, "\n")
             task.wait(0.5)
         end
@@ -6425,8 +6525,34 @@ function T3.buildSpinnerCard(key, order)
     return card
 end
 
+function T3.spinResume(key)
+    local S = Config.Spinner
+    local kind = S.Kinds[key]
+    if not kind.wantEnabled then return end
+    kind.status = "resuming after the script restarted, waiting for your data..."
+    task.spawn(function()
+        local t0, ready = os.clock(), false
+        while Alive and kind.wantEnabled and os.clock() - t0 < S.ResumeWait do
+            if T3.spinCount() ~= nil and T3.spinReadSlots(kind) then ready = true break end
+            task.wait(1)
+        end
+        if not (Alive and kind.wantEnabled) then return end
+        if not ready then kind.status = "resume skipped: your spin data never loaded (still saved as ON)"; return end
+        task.wait(S.ResumeDelay)
+        if Alive and kind.wantEnabled and not State.Spinner[key] then T3.startSpinner(key) end
+    end)
+end
+
+State.SpinnerStopAll = function()
+    T3.stopSpinner("element")
+    T3.stopSpinner("bloodline")
+end
+
+T3.spinLoad()
 T3.buildSpinnerCard("element", 1)
 T3.buildSpinnerCard("bloodline", 2)
+T3.spinResume("element")
+T3.spinResume("bloodline")
 
 setPage("Home")
 
