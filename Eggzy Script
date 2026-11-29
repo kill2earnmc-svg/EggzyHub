@@ -84,10 +84,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.232-no-rellcoins",
+    BuildNote = "v1.7.234-satori-secret",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 232 },
+    Version = { Tweaks = 234 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -6114,7 +6114,7 @@ Config.Spinner = {
                 "Renshiki-Ruby", "Gura-Rengoku", "Ragnar", "Shiver-Ragnar", "Xeno-Azure",
                 "SnakeMan", "SnakeMan-Platinum", "Doom-Shado", "Sean-Kerada",
                 "Indra-Akuma", "Ashura-Shizen", "Kamaki-Akuma", "Getsuga-Black", "Tetsuo-Kaijin",
-                "Raiden-Saberu", "Borumaki-Shiki", "Code-Gaiden", "Rell"
+                "Raiden-Saberu", "Borumaki-Shiki", "Code-Gaiden", "Rell", "Gojo", "Satori-Secret"
             } },
         },
     },
