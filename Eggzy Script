@@ -84,10 +84,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.191-spinner-save",
+    BuildNote = "v1.7.192-cursor",
     -- Shown on the Home page: every 10 tweaks = 1 on the left of the dot, the remainder on the right (33 tweaks -> 3.3).
     -- Counting starts from the last build number so far (113 -> 11.3); add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 191 },
+    Version = { Tweaks = 192 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -1541,6 +1541,7 @@ local function panic()
     State.BlockBug = false
     if State.Spinner then State.Spinner.element = false; State.Spinner.bloodline = false end
     if State.SpinnerStopAll then pcall(State.SpinnerStopAll) end
+    State.CursorOn = false
     forceReleaseInputs()
     pcall(function()
         local tb = UserInputService:GetFocusedTextBox()
@@ -6121,6 +6122,134 @@ do
     end))
 end
 
+-- ===================== CUSTOM CURSOR =====================
+-- A dot that replaces the mouse arrow while you are in the menu, and goes back to the normal cursor in a map.
+-- The dot is drawn here (a round Frame), it is NOT the game's own dot: I have no capture of how Shindo Life draws it, so size and colors are guesses in Config.Cursor.
+-- ASSUMED, unverified: "in a map" means your Character has a "combat" child (seen in your character captures); "in the menu" means it does not.
+-- Whether the menu really has no "combat" is unknown: the status line under the toggles prints what the check sees, so one look in the menu and one in a map settles it.
+-- If the check is wrong, set Config.Cursor.MenuTest = function() return <true when in the menu> end, or use "Ignore menu check" to see the dot anywhere.
+Config.Cursor = {
+    Size             = 8,                          -- dot diameter in pixels (guess)
+    Color            = Color3.fromRGB(255, 255, 255),
+    Outline          = Color3.fromRGB(0, 0, 0),
+    OutlineThickness = 1,
+    MenuTest         = nil,                        -- optional: function() return true end while you are in the menu
+}
+State.CursorOn = false
+State.CursorIgnoreMenu = false
+
+function T3.cursorProbe()
+    local char = LocalPlayer.Character
+    local hasChar = char ~= nil and char.Parent ~= nil
+    local cam = workspace.CurrentCamera
+    return {
+        char   = hasChar,
+        combat = hasChar and char:FindFirstChild("combat") ~= nil,
+        camera = cam and tostring(cam.CameraType) or "?",
+        mouse  = tostring(UserInputService.MouseBehavior),
+    }
+end
+
+function T3.cursorInMenu()
+    local test = Config.Cursor.MenuTest
+    if type(test) == "function" then
+        local ok, res = pcall(test)
+        if ok then return res == true, "custom test" end
+    end
+    local p = T3.cursorProbe()
+    return not p.combat, "no combat folder on the character"
+end
+
+function T3.cursorStop()
+    State.CursorOn = false
+    if T3.cursorHidden then
+        T3.cursorHidden = false
+        pcall(function() UserInputService.MouseIconEnabled = true end)
+    end
+    if T3.cursorGui then
+        pcall(function() T3.cursorGui:Destroy() end)
+        T3.cursorGui = nil
+    end
+end
+
+do
+    local C = Config.Cursor
+    local cg = Instance.new("ScreenGui")
+    cg.Name = "EggzyCursor"
+    cg.ResetOnSpawn = false
+    cg.IgnoreGuiInset = true
+    cg.DisplayOrder = 1000000
+    cg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    cg.Parent = guiParent()
+    T3.cursorGui = cg
+
+    local dot = Instance.new("Frame")
+    dot.Name = "Dot"
+    dot.AnchorPoint = Vector2.new(0.5, 0.5)
+    dot.Size = UDim2.fromOffset(C.Size, C.Size)
+    dot.BackgroundColor3 = C.Color
+    dot.BorderSizePixel = 0
+    dot.Active = false
+    dot.Visible = false
+    dot.Parent = cg
+    Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = C.Outline
+    stroke.Thickness = C.OutlineThickness
+    stroke.Parent = dot
+
+    track(RunService.RenderStepped:Connect(function()
+        if not Alive then return end
+        local show = false
+        if State.CursorOn == true then
+            show = State.CursorIgnoreMenu == true or T3.cursorInMenu()
+        end
+        if show then
+            T3.cursorHidden = true
+            UserInputService.MouseIconEnabled = false
+            local pos = UserInputService:GetMouseLocation()
+            dot.Position = UDim2.fromOffset(pos.X, pos.Y)
+            dot.Visible = true
+        else
+            if dot.Visible then dot.Visible = false end
+            if T3.cursorHidden then
+                T3.cursorHidden = false
+                UserInputService.MouseIconEnabled = true
+            end
+        end
+    end))
+
+    local card, body = createCard(miscPage, "Custom Cursor", 2)
+    createToggle(body, "Dot Cursor (menu only)", 1, function() return State.CursorOn == true end, function(v)
+        State.CursorOn = v
+    end)
+    createToggle(body, "Ignore menu check (test)", 2, function() return State.CursorIgnoreMenu == true end, function(v)
+        State.CursorIgnoreMenu = v
+    end)
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, 0, 0, 48)
+    lbl.BackgroundTransparency = 1
+    lbl.TextWrapped = true
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.TextYAlignment = Enum.TextYAlignment.Top
+    lbl.Font = Enum.Font.Gotham
+    lbl.TextSize = 11
+    lbl.TextColor3 = Theme.TextDim
+    lbl.LayoutOrder = 3
+    lbl.Text = "cursor: off"
+    lbl.Parent = body
+    task.spawn(function()
+        while lbl.Parent and Alive do
+            local inMenu, why = T3.cursorInMenu()
+            local p = T3.cursorProbe()
+            lbl.Text = string.format("in menu: %s (%s)\nchar=%s combat=%s camera=%s mouse=%s",
+                inMenu and "yes" or "no", why, tostring(p.char), tostring(p.combat), p.camera, p.mouse)
+            task.wait(0.25)
+        end
+    end)
+end
+
 -- ===================== SPINNER =====================
 -- Auto Element Spinner and Auto Bloodline Spinner: pick the slots to spin, type the names you want, and every picked slot is spun until it holds one of them.
 -- Spin call, captured with WrenchSpy.lua on your session: LocalPlayer.startevent:FireServer("spin", "kg1".."kg4") for bloodlines and
@@ -6612,6 +6741,7 @@ closeBtn.MouseButton1Click:Connect(function()
     pcall(T3.stopBlockBug)
     pcall(T3.stopSpinner, "element")
     pcall(T3.stopSpinner, "bloodline")
+    pcall(T3.cursorStop)
     pcall(function() RunService:UnbindFromRenderStep("EggzyFullbright") end)
     pcall(T3.fbRestore)
     pcall(stopFaceLock)
