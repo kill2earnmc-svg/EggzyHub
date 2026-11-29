@@ -84,10 +84,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.230-rell-collector-hop",
+    BuildNote = "v1.7.231-rell-real-key",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 230 },
+    Version = { Tweaks = 231 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -7151,7 +7151,8 @@ Config.RellCoins = {
     DefaultKey     = "v",      -- from you: the V slot
     MapMatch       = "blaze",  -- from you: the private server map; matched inside the map button names of the ArenaTab list
     BlazePlace     = nil,      -- optional number: a place id you give by hand instead of reading it from the ArenaTab list
-    UseHold        = 0,        -- seconds between the key and the key-end call; 0 = back to back, as the capture does
+    UseHold        = 0,        -- only for the remote fallback: seconds between the key and the key-end call; 0 = back to back, as the capture does
+    PressHold      = 0.15,     -- seconds the real key (keypress/keyrelease) is held for the move (uncalibrated; the Boss Collector holds Q 0.12)
     AfterMoveWait  = 2,        -- seconds between using the move and the reset (uncalibrated)
     HopWait        = 25,       -- seconds to wait for the private server teleport before it reports that nothing happened (uncalibrated)
     ResumeWait     = 600,      -- seconds a resumed cycle waits for your character to load
@@ -7414,16 +7415,33 @@ function T3.rellStart()
 
         local key, src = T3.rellKey()
         if not key then return fail(src) end
-        local upd = T3.rellCombatUpdate()
-        if not upd then return fail("combat.update disappeared before the move") end
+        local keyCode = Enum.KeyCode[key:upper()]
+        local realKeys = type(keypress) == "function" and type(keyrelease) == "function" and keyCode ~= nil
         st.status = "using the move on key " .. key:upper()
-        print("[EggzyRell] using key " .. key .. " (" .. src .. ")")
-        local okU, errU = pcall(function()
-            upd:FireServer("key", key)
-            if R.UseHold > 0 then task.wait(R.UseHold) end
-            upd:FireServer("key", key .. "end")
-        end)
-        if not okU then return fail("the move call failed: " .. tostring(errU)) end
+        if realKeys then
+            -- WrenchKeyTest on this game: the game sees keypress/keyrelease (and not virtual input). The combat.update "key" remote alone fired but the move did not go off,
+            -- so the move is cast with a real key press, held PressHold seconds. It needs the Roblox window focused. pressKey skips a press while another input routine holds the keyboard, so retry.
+            print("[EggzyRell] pressing key " .. key .. " for " .. R.PressHold .. " s with keypress (" .. src .. ")")
+            local tries = 0
+            repeat
+                tries += 1
+                local before = os.clock()
+                pressKey(keyCode, R.PressHold, true)
+                if os.clock() - before >= R.PressHold * 0.5 then break end
+                task.wait(0.3)
+            until tries >= 5 or not live()
+            if not live() then return end
+        else
+            local upd = T3.rellCombatUpdate()
+            if not upd then return fail("combat.update disappeared before the move") end
+            print("[EggzyRell] no keypress/keyrelease on this executor: using the combat.update key remote for " .. key .. " (it may not cast the move)")
+            local okU, errU = pcall(function()
+                upd:FireServer("key", key)
+                if R.UseHold > 0 then task.wait(R.UseHold) end
+                upd:FireServer("key", key .. "end")
+            end)
+            if not okU then return fail("the move call failed: " .. tostring(errU)) end
+        end
         local t2 = os.clock()
         while live() and os.clock() - t2 < R.AfterMoveWait do task.wait(0.1) end
         if not live() then return end
