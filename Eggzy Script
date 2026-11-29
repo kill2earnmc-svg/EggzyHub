@@ -84,10 +84,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.198-cursor-dot-and-arrow",
+    BuildNote = "v1.7.199-reset-leaves",
     -- Shown on the Home page: every 10 tweaks = 1 on the left of the dot, the remainder on the right (33 tweaks -> 3.3).
     -- Counting starts from the last build number so far (113 -> 11.3); add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 198 },
+    Version = { Tweaks = 199 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -6213,6 +6213,8 @@ Config.Spinner = {
     SaveFile   = "EggzySpinner.txt", -- executor workspace file for the saved settings
     ResumeWait = 60,        -- seconds a resume waits for your data (statz) to load after the hub starts (uncalibrated)
     ResumeDelay = 3,        -- seconds between the data being there and the first resumed spin (uncalibrated)
+    ResetLeave = "kick",    -- what "Reset saved data" does after clearing: "kick" (LocalPlayer:Kick), "shutdown" (game:Shutdown, closes the client), "rejoin" (teleport to a new server of this place) or "none"
+    ResetKickMessage = "EggzyHub: saved data reset, rejoin now",
     Pause      = 1.0,       -- seconds between spins (uncalibrated)
     ResultWait = 5,         -- seconds to wait for the spin count to drop or the slot to change after a call (uncalibrated)
     SlotGap    = 0.25,      -- seconds between the spin calls of different slots inside one round (uncalibrated)
@@ -6483,6 +6485,15 @@ function T3.resetSpinner(key)
     end
     T3.spinSave()
     kind.status = "saved data reset: names cleared, slot 1 only, stop-at 0, OFF"
+    -- the settings file is already written above, so a rejoin never resumes spinning; now leave right away
+    local mode = S.ResetLeave
+    if mode == "kick" then
+        pcall(function() LocalPlayer:Kick(S.ResetKickMessage) end)
+    elseif mode == "shutdown" then
+        pcall(function() game:Shutdown() end)
+    elseif mode == "rejoin" then
+        pcall(function() game:GetService("TeleportService"):Teleport(game.PlaceId, LocalPlayer) end)
+    end
 end
 
 function T3.buildSpinnerCard(key, order)
@@ -6614,7 +6625,7 @@ function T3.buildSpinnerCard(key, order)
     resetBtn.BackgroundColor3 = Theme.Surface
     resetBtn.BorderSizePixel = 0
     resetBtn.AutoButtonColor = true
-    resetBtn.Text = "Reset saved data"
+    resetBtn.Text = "Reset saved data + leave server"
     resetBtn.TextColor3 = Theme.Text
     resetBtn.Font = Enum.Font.GothamMedium
     resetBtn.TextSize = 12
