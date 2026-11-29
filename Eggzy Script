@@ -84,10 +84,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.203-spin-save-data",
+    BuildNote = "v1.7.204-spin-name-dropdown",
     -- Shown on the Home page: every 10 tweaks = 1 on the left of the dot, the remainder on the right (33 tweaks -> 3.3).
     -- Counting starts from the last build number so far (113 -> 11.3); add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 203 },
+    Version = { Tweaks = 204 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -6249,17 +6249,24 @@ Config.Spinner = {
     SaveArgs         = { "band", "Eye" },
     SaveWait         = 1,                          -- seconds between the save call and the teleport (the working script's wait(1))
     SaveTeleportArgs = { "arenateleport", 5451410109 }, -- game's own teleport call to My Home; the 5451410109 is the argument the working script sends, not a place I confirmed
+    -- Name dropdown. Source: the working DogeHub V2 capture (WrenchLoadSpy), which builds its dropdowns from the game at run time: the children of
+    -- ReplicatedStorage.alljutsu that hold an ELEMENT (elements) or KG (bloodlines) child, skipping the ones holding "limited" (bloodlines also skip "cantspin"), with the
+    -- spinnable limiteds from Workspace.RAREKGS (tim ~= "N/A", not already in statz.genkailevel) put on top. Their child names are the same internal names the slots hold,
+    -- so a picked name matches the slot value. Nothing is hardcoded here: the list is read from your game each time the dropdown opens.
+    JutsuFolder = "alljutsu", -- ReplicatedStorage.<JutsuFolder>
     Kinds = {
         -- call.args receives the slot's value name ("kg2", "element3", ...) and returns the argument list
         element = {
             label = "Element Spinner", prefix = "element", targets = {}, text = "", keep = 0, needAll = false, status = "idle",
             slots = { true, false, false, false },  -- default: slot 1 only (spins are a cost, you pick the rest)
             call = { remote = "startevent", args = function(slotName) return { "spin", slotName } end },
+            list = { tag = "ELEMENT", skip = { "limited" }, rareFolder = "RAREKGS" },
         },
         bloodline = {
             label = "Bloodline Spinner", prefix = "kg", targets = {}, text = "", keep = 0, status = "idle",
             slots = { true, false, false, false },
             call = { remote = "startevent", args = function(slotName) return { "spin", slotName } end },
+            list = { tag = "KG", skip = { "cantspin", "limited" }, rareFolder = "RAREKGS" },
         },
     },
 }
@@ -6274,10 +6281,70 @@ end
 function T3.spinParseTargets(kind, text)
     kind.text = tostring(text)
     kind.targets = {}
+    kind.display = kind.display or {}
     for word in tostring(text):gmatch("[^,;\n]+") do
         local n = T3.spinNormalize(word)
-        if n ~= "" then kind.targets[n] = true end
+        if n ~= "" then
+            kind.targets[n] = true
+            if not kind.display[n] then kind.display[n] = (word:gsub("^%s+", ""):gsub("%s+$", "")) end
+        end
     end
+end
+
+-- Rebuilds kind.text (what gets saved) from the picked names, using the names as the game spells them.
+function T3.spinSetText(kind)
+    local out = {}
+    for n in pairs(kind.targets) do out[#out + 1] = (kind.display and kind.display[n]) or n end
+    table.sort(out)
+    kind.text = table.concat(out, ", ")
+end
+
+-- The spinnable names for the dropdown, read from the game now. Returns the list and, when it could not be built, why.
+function T3.spinNameList(kind)
+    local S = Config.Spinner
+    local spec = kind.list
+    local names, seen = {}, {}
+    kind.display = kind.display or {}
+    if not spec then return names, "no name list is set for this spinner" end
+    local function add(name)
+        local n = T3.spinNormalize(name)
+        if n == "" or seen[n] then return end
+        seen[n] = true
+        kind.display[n] = name
+        names[#names + 1] = name
+    end
+    local jutsu = ReplicatedStorage:FindFirstChild(S.JutsuFolder)
+    if not jutsu then return names, "ReplicatedStorage." .. S.JutsuFolder .. " not found" end
+    local rare = spec.rareFolder and Workspace:FindFirstChild(spec.rareFolder)
+    if rare then
+        local statz = LocalPlayer:FindFirstChild("statz")
+        local owned = statz and statz:FindFirstChild("genkailevel")
+        local top = {}
+        for _, v in ipairs(rare:GetChildren()) do
+            local tim = v:FindFirstChild("tim")
+            local def = jutsu:FindFirstChild(v.Name)
+            if v.Name ~= "KGTEMPLATE" and tim and tim:IsA("ValueBase") and tim.Value ~= "N/A"
+                and not (owned and owned:FindFirstChild(v.Name)) and def and def:FindFirstChild(spec.tag) then
+                top[#top + 1] = v.Name
+            end
+        end
+        table.sort(top)
+        for _, name in ipairs(top) do add(name) end
+    end
+    local rest = {}
+    for _, v in ipairs(jutsu:GetChildren()) do
+        if v:FindFirstChild(spec.tag) then
+            local skip = false
+            for _, tag in ipairs(spec.skip or {}) do
+                if v:FindFirstChild(tag) then skip = true break end
+            end
+            if not skip then rest[#rest + 1] = v.Name end
+        end
+    end
+    table.sort(rest)
+    for _, name in ipairs(rest) do add(name) end
+    if #names == 0 then return names, "no spinnable names found under ReplicatedStorage." .. S.JutsuFolder end
+    return names
 end
 
 function T3.spinTargetCount(kind)
@@ -6420,10 +6487,9 @@ function T3.startSpinner(key)
     local S = Config.Spinner
     local kind = S.Kinds[key]
     if State.Spinner[key] then return end
-    if kind.box then T3.spinParseTargets(kind, kind.box.Text) end
     if kind.keepBox then T3.spinParseKeep(kind, kind.keepBox.Text) end
     if not kind.call then kind.status = "GATED: the spin call is not set"; return end
-    if T3.spinTargetCount(kind) == 0 then kind.status = "type the names you want first"; return end
+    if T3.spinTargetCount(kind) == 0 then kind.status = "pick the names you want in the dropdown first"; return end
     if #T3.spinPicked(kind) == 0 then kind.status = "pick at least one slot first"; return end
     State.Spinner[key] = true
     kind.wantEnabled = true
@@ -6629,7 +6695,6 @@ function T3.buildSpinnerCard(key, order)
     createToggle(body, "Auto " .. kind.label, 1, function() return State.Spinner[key] == true end, function(v)
         if v then T3.startSpinner(key) else T3.stopSpinner(key) end
     end, function()
-        if kind.box then T3.spinParseTargets(kind, kind.box.Text) end
         return kind.call == nil or T3.spinTargetCount(kind) == 0 or #T3.spinPicked(kind) == 0
     end)
 
@@ -6640,29 +6705,130 @@ function T3.buildSpinnerCard(key, order)
     hint.Font = Enum.Font.Gotham
     hint.TextSize = 11
     hint.TextColor3 = Theme.TextDim
-    hint.Text = "Spin until a slot has (internal names, comma separated):"
+    hint.Text = "Spin until a slot has (pick one or more):"
     hint.LayoutOrder = 2
     hint.Parent = body
 
-    local box = Instance.new("TextBox")
-    box.Size = UDim2.new(1, 0, 0, 28)
-    box.BackgroundColor3 = Theme.Surface
-    box.BorderSizePixel = 0
-    box.Text = kind.text or ""
-    box.PlaceholderText = key == "element" and "e.g. chaos" or "e.g. dokutengoku"
-    box.TextColor3 = Theme.Accent
-    box.PlaceholderColor3 = Theme.TextMuted
-    box.Font = Enum.Font.GothamMedium
-    box.TextSize = 12
-    box.ClearTextOnFocus = false
-    box.LayoutOrder = 3
-    box.Parent = body
-    Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
-    kind.box = box
-    T3.spinParseTargets(kind, box.Text)
-    box.FocusLost:Connect(function()
-        T3.spinParseTargets(kind, box.Text)
-        T3.spinSave()
+    -- Multi-pick dropdown: the header shows what is picked, clicking it opens the list read from the game (T3.spinNameList), clicking a name picks or unpicks it.
+    local drop = Instance.new("Frame")
+    drop.Size = UDim2.new(1, 0, 0, 0)
+    drop.AutomaticSize = Enum.AutomaticSize.Y
+    drop.BackgroundTransparency = 1
+    drop.LayoutOrder = 3
+    drop.Parent = body
+    local dropLayout = Instance.new("UIListLayout", drop)
+    dropLayout.Padding = UDim.new(0, 2)
+    dropLayout.SortOrder = Enum.SortOrder.LayoutOrder
+
+    local head = Instance.new("TextButton")
+    head.Size = UDim2.new(1, 0, 0, 28)
+    head.BackgroundColor3 = Theme.Surface
+    head.BorderSizePixel = 0
+    head.AutoButtonColor = true
+    head.TextColor3 = Theme.Accent
+    head.Font = Enum.Font.GothamMedium
+    head.TextSize = 12
+    head.TextXAlignment = Enum.TextXAlignment.Left
+    head.TextTruncate = Enum.TextTruncate.AtEnd
+    head.LayoutOrder = 0
+    head.Parent = drop
+    Instance.new("UICorner", head).CornerRadius = UDim.new(0, 6)
+    local headPad = Instance.new("UIPadding", head)
+    headPad.PaddingLeft = UDim.new(0, 8)
+    headPad.PaddingRight = UDim.new(0, 8)
+
+    local list = Instance.new("ScrollingFrame")
+    list.Size = UDim2.new(1, 0, 0, 150)
+    list.BackgroundColor3 = Theme.Surface
+    list.BackgroundTransparency = 0.3
+    list.BorderSizePixel = 0
+    list.ScrollBarThickness = 3
+    list.ScrollBarImageColor3 = Theme.Accent
+    list.CanvasSize = UDim2.new()
+    list.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    list.Visible = false
+    list.LayoutOrder = 1
+    list.Parent = drop
+    Instance.new("UICorner", list).CornerRadius = UDim.new(0, 6)
+    local listPad = Instance.new("UIPadding", list)
+    listPad.PaddingTop = UDim.new(0, 4)
+    listPad.PaddingBottom = UDim.new(0, 4)
+    listPad.PaddingLeft = UDim.new(0, 4)
+    listPad.PaddingRight = UDim.new(0, 4)
+    local listLayout = Instance.new("UIListLayout", list)
+    listLayout.Padding = UDim.new(0, 2)
+    listLayout.SortOrder = Enum.SortOrder.LayoutOrder
+
+    local open = false
+    local function paintHead()
+        local c = T3.spinTargetCount(kind)
+        head.Text = (open and "▴  " or "▾  ") .. "Wanted (" .. c .. "): " .. (c == 0 and "none picked" or kind.text)
+    end
+    local function rebuild()
+        for _, ch in ipairs(list:GetChildren()) do
+            if ch:IsA("TextButton") or ch:IsA("TextLabel") then ch:Destroy() end
+        end
+        local names, why = T3.spinNameList(kind)
+        -- picked names that are not in the list (saved earlier, or no longer spinnable) stay on top so they can be unpicked
+        local extra = {}
+        for n in pairs(kind.targets) do
+            local found = false
+            for _, nm in ipairs(names) do
+                if T3.spinNormalize(nm) == n then found = true break end
+            end
+            if not found then extra[#extra + 1] = kind.display[n] or n end
+        end
+        table.sort(extra)
+        local all = {}
+        for _, nm in ipairs(extra) do all[#all + 1] = nm end
+        for _, nm in ipairs(names) do all[#all + 1] = nm end
+        if why then
+            local note = Instance.new("TextLabel")
+            note.Size = UDim2.new(1, 0, 0, 20)
+            note.BackgroundTransparency = 1
+            note.Text = "  list not complete: " .. tostring(why)
+            note.TextColor3 = Theme.TextDim
+            note.Font = Enum.Font.Gotham
+            note.TextSize = 11
+            note.TextXAlignment = Enum.TextXAlignment.Left
+            note.LayoutOrder = 0
+            note.Parent = list
+        end
+        for i, nm in ipairs(all) do
+            local n = T3.spinNormalize(nm)
+            local b = Instance.new("TextButton")
+            b.Size = UDim2.new(1, 0, 0, 24)
+            b.BorderSizePixel = 0
+            b.Text = "  " .. nm
+            b.Font = Enum.Font.GothamMedium
+            b.TextSize = 12
+            b.TextXAlignment = Enum.TextXAlignment.Left
+            b.AutoButtonColor = false
+            b.LayoutOrder = i
+            b.Parent = list
+            Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
+            local function paint()
+                local on = kind.targets[n] == true
+                b.BackgroundColor3 = on and Theme.On or Theme.Surface
+                b.TextColor3 = on and Theme.Background or Theme.Text
+            end
+            paint()
+            b.MouseButton1Click:Connect(function()
+                if kind.targets[n] then kind.targets[n] = nil else kind.targets[n] = true end
+                T3.spinSetText(kind)
+                T3.spinSave()
+                paint()
+                paintHead()
+            end)
+        end
+    end
+    T3.spinParseTargets(kind, kind.text or "")
+    paintHead()
+    head.MouseButton1Click:Connect(function()
+        open = not open
+        list.Visible = open
+        if open then rebuild() end
+        paintHead()
     end)
 
     local slotHint = Instance.new("TextLabel")
