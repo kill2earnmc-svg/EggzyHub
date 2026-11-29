@@ -84,10 +84,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.226-rell-calls",
+    BuildNote = "v1.7.227-esp-thick-hp",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 226 },
+    Version = { Tweaks = 227 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -1270,8 +1270,8 @@ local function createEsp(kind, model, part)
     local gui = Instance.new("BillboardGui")
     gui.Name = "EggzyESPLabel"
     gui.Adornee = labelPart
-    gui.Size = UDim2.fromOffset(200, 32)
-    gui.StudsOffset = Vector3.new(0, labelPart.Size.Y / 2 + 2, 0)
+    gui.Size = UDim2.fromOffset(240, 40)
+    gui.StudsOffset = Vector3.new(0, labelPart.Size.Y / 2 + 2.5, 0)
     gui.AlwaysOnTop = true
     gui.MaxDistance = Config.ESPSettings.MaxDistance
     gui.Parent = ESP_Folder
@@ -1287,12 +1287,12 @@ local function createEsp(kind, model, part)
 
     local infoLabel = Instance.new("TextLabel")
     infoLabel.Position = UDim2.new(0, 0, 0, 16)
-    infoLabel.Size = UDim2.new(1, 0, 0, 16)
+    infoLabel.Size = UDim2.new(1, 0, 0, 24)
     infoLabel.BackgroundTransparency = 1
-    infoLabel.TextColor3 = Color3.fromRGB(235, 235, 240)
-    infoLabel.TextStrokeTransparency = 0.3
-    infoLabel.Font = Enum.Font.GothamMedium
-    infoLabel.TextSize = 11
+    infoLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    infoLabel.TextStrokeTransparency = 0 -- solid black outline: reads as thicker text
+    infoLabel.Font = Enum.Font.GothamBlack
+    infoLabel.TextSize = 16
     infoLabel.Parent = gui
 
     return { part = part, gui = gui, nameLabel = nameLabel, infoLabel = infoLabel, highlight = nil }
