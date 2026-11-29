@@ -84,10 +84,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.208-spin-icons",
-    -- Shown on the Home page: every 10 tweaks = 1 on the left of the dot, the remainder on the right (33 tweaks -> 3.3).
-    -- Counting starts from the last build number so far (113 -> 11.3); add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 208 },
+    BuildNote = "v1.7.213-version-format",
+    -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
+    -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
+    Version = { Tweaks = 213 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -3747,7 +3747,7 @@ local homePage = createPage("Home")
 
 do
     local card, body = createCard(homePage, "Eggzy Hub", 1)
-    local versionRight = createInfoRow(body, "Version", string.format("%d.%d", Config.Version.Tweaks // 10, Config.Version.Tweaks % 10), 0)
+    local versionRight = createInfoRow(body, "Version", string.format("%d.%03d", Config.Version.Tweaks // 100, Config.Version.Tweaks), 0)
     versionRight.TextColor3 = Theme.Accent
     local statusRight = createInfoRow(body, "Status", "Active", 1)
     statusRight.TextColor3 = Theme.Success
@@ -6265,32 +6265,46 @@ Config.Spinner = {
             label = "Element Spinner", prefix = "element", targets = {}, text = "", keep = 0, needAll = false, status = "idle",
             slots = { true, false, false, false },  -- default: slot 1 only (spins are a cost, you pick the rest)
             call = { remote = "startevent", args = function(slotName) return { "spin", slotName } end },
-            -- only: the complete element list, from your screenshots of the in-game bag (15 entries; Yang and Order are tagged ELE-SKIN there, the rest ELEMENT).
+            -- only: the complete element list, from your screenshots of the in-game bag, in screenshot order (15 entries; Yang and Order are tagged ELE-SKIN there, the rest ELEMENT).
             -- When "only" is set the dropdown shows exactly these and the tag/skip/rareFolder scan is not used. Names are the displayed ones: if a slot holds a different
-            -- internal name for one of them, the dropdown says which names it could not find under ReplicatedStorage.alljutsu. rell is not in it (it is a bloodline).
+            -- internal name for one of them, EggzyHub_log.txt says which names it could not find under ReplicatedStorage.alljutsu. rell is not in it (it is a bloodline).
             list = { only = { "Earth", "Fire", "Lightning", "Water", "Wind", "Shiver", "Combustion", "Yin", "Yang", "Acid", "Cement", "Gale", "Prism", "Chaos", "Order" } },
         },
         bloodline = {
             label = "Bloodline Spinner", prefix = "kg", targets = {}, text = "", keep = 0, status = "idle",
             slots = { true, false, false, false },
             call = { remote = "startevent", args = function(slotName) return { "spin", slotName } end },
-            -- only: the bloodline list, from your screenshots of the in-game bloodline bag (119 entries, sent in two batches). Tags shown there: BLOODLINE for most, BL-SKIN for 22 of them
+            -- only: the bloodline list, from your screenshots of the in-game bloodline bag (119 entries, sent in two batches), in screenshot order, one line per screenshot. Tags shown there: BLOODLINE for most, BL-SKIN for 22 of them
             -- (Dark-Jokei, Kabu-Cobra, Jotaro-Shizen, Deva-Sengoku, Yang-Narumaki, Renshiki-Gold, Inferno-Korashi, Forged-Sengoku, Borumaki-Gold, Kamaki-Amethyst, Sarachia-Gold, Shindai-Yang, Raion-Azure,
             -- Dio-Senko-Rose, Sun-Knight, Renshiki-Ruby, Gura-Rengoku, Shiver-Ragnar, Xeno-Azure, SnakeMan-Platinum, Getsuga-Black, Borumaki-Shiki) and DUNGEON for Tengoku. ASSUMED: all of them belong in the dropdown.
-            -- Delete a name to remove it. If a name here is missing from the game's own list the dropdown says so. Rell is a bloodline (0.01% in the bag), so it is here and not under elements.
+            -- Delete a name to remove it. If a name here is missing from the game's own list, EggzyHub_log.txt says so. Rell is a bloodline (0.01% in the bag), so it is here and not under elements.
             list = { only = {
-                "Boil", "Jokei", "Crystal", "Dust", "Explosion", "Gold-Sand", "Ice", "Apollo-Sand", "Lava", "Mud", "Sand", "Scorch", "Akuma",
-                "Storm", "Wood", "Dokei", "Kokotsu", "Senko", "Azarashi", "Minakami", "Kaijin", "Shado", "Kerada", "Shiver-Akuma", "Raion-Akuma",
-                "Satori-Akuma", "Wanziame", "Nectar", "Shizen", "Okami", "Glacier", "Black-Lightning", "Clay", "Eternal", "Paper", "Bolt", "Bubble",
-                "Sound", "Azim-Senko", "Koncho", "Saberu", "Kenichi", "Dangan", "Riser-Akuma", "Renshiki", "Seishin", "Frost", "Mecha-Spirit", "Ink",
-                "Inferno", "Vine", "Odin-Saberu", "Light-Jokei", "Pika-Senko", "Cobra", "Hair", "Emerald", "Typhoon", "Ghost-Korashi", "Xeno-Dokei",
-                "Narumaki", "Aidens-Son-Mud", "Giovanni-Shizen", "Blood", "Tsunami", "Smoke", "Borumaki", "Kamaki", "Sarachia-Akuma", "Minakaze",
-                "Rune-Konchu", "Ryuji-Kenichi", "Bankai-Inferno", "Satori-Rengoku", "Doku-Tengoku", "Alphirama-Shizen", "Web", "Shiro-Glacier",
-                "Vanhelsing", "Menza", "Vengeance", "Six-Path-Narumaki", "Raion-Gaiden", "Strange", "Bruce-Kenichi", "Ragnar", "SnakeMan",
-                "Doom-Shado", "Sean-Kerada", "Indra-Akuma", "Ashura-Shizen", "Kamaki-Akuma", "Tetsuo-Kaijin", "Raiden-Saberu", "Code-Gaiden", "Rell",
-                "Dark-Jokei", "Kabu-Cobra", "Jotaro-Shizen", "Deva-Sengoku", "Yang-Narumaki", "Renshiki-Gold", "Inferno-Korashi", "Forged-Sengoku",
-                "Borumaki-Gold", "Kamaki-Amethyst", "Sarachia-Gold", "Shindai-Yang", "Raion-Azure", "Dio-Senko-Rose", "Sun-Knight", "Renshiki-Ruby",
-                "Gura-Rengoku", "Shiver-Ragnar", "Xeno-Azure", "SnakeMan-Platinum", "Getsuga-Black", "Borumaki-Shiki", "Tengoku"
+                "Boil", "Jokei", "Crystal", "Dust",
+                "Explosion", "Gold-Sand", "Ice", "Apollo-Sand", "Lava",
+                "Mud", "Sand", "Scorch", "Akuma", "Storm",
+                "Wood", "Dokei", "Kokotsu", "Senko",
+                "Azarashi", "Minakami", "Kaijin", "Shado", "Kerada",
+                "Shiver-Akuma", "Raion-Akuma", "Satori-Akuma", "Tengoku",
+                "Wanziame", "Nectar", "Shizen", "Okami", "Glacier",
+                "Black-Lightning", "Clay", "Eternal", "Paper", "Bolt",
+                "Bubble", "Sound", "Azim-Senko", "Koncho",
+                "Saberu", "Kenichi", "Dangan", "Riser-Akuma", "Renshiki",
+                "Seishin", "Frost", "Mecha-Spirit", "Ink",
+                "Inferno", "Vine", "Odin-Saberu", "Light-Jokei", "Dark-Jokei",
+                "Pika-Senko", "Cobra", "Hair", "Kabu-Cobra", "Jotaro-Shizen",
+                "Emerald", "Deva-Sengoku", "Typhoon", "Ghost-Korashi",
+                "Xeno-Dokei", "Narumaki", "Aidens-Son-Mud", "Giovanni-Shizen", "Yang-Narumaki",
+                "Renshiki-Gold", "Inferno-Korashi", "Forged-Sengoku", "Blood", "Tsunami",
+                "Smoke", "Borumaki", "Borumaki-Gold", "Kamaki",
+                "Kamaki-Amethyst", "Sarachia-Akuma", "Sarachia-Gold", "Minakaze", "Shindai-Yang",
+                "Rune-Konchu", "Ryuji-Kenichi", "Bankai-Inferno", "Raion-Azure",
+                "Satori-Rengoku", "Doku-Tengoku", "Alphirama-Shizen", "Web", "Shiro-Glacier",
+                "Vanhelsing", "Menza", "Vengeance", "Six-Path-Narumaki", "Raion-Gaiden",
+                "Dio-Senko-Rose", "Sun-Knight", "Strange", "Bruce-Kenichi",
+                "Renshiki-Ruby", "Gura-Rengoku", "Ragnar", "Shiver-Ragnar", "Xeno-Azure",
+                "SnakeMan", "SnakeMan-Platinum", "Doom-Shado", "Sean-Kerada",
+                "Indra-Akuma", "Ashura-Shizen", "Kamaki-Akuma", "Getsuga-Black", "Tetsuo-Kaijin",
+                "Raiden-Saberu", "Borumaki-Shiki", "Code-Gaiden", "Rell"
             } },
         },
     },
@@ -6340,8 +6354,16 @@ end
 -- Rebuilds kind.text (what gets saved) from the picked names, using the names as the game spells them.
 function T3.spinSetText(kind)
     local out = {}
-    for n in pairs(kind.targets) do out[#out + 1] = (kind.display and kind.display[n]) or n end
-    table.sort(out)
+    local rank = {}
+    for i, name in ipairs(kind.list and kind.list.only or {}) do rank[T3.spinNormalize(name)] = i end
+    local picked = {}
+    for n in pairs(kind.targets) do picked[#picked + 1] = { n = n, name = (kind.display and kind.display[n]) or n } end
+    table.sort(picked, function(a, c)
+        local ra, rc = rank[a.n] or math.huge, rank[c.n] or math.huge
+        if ra ~= rc then return ra < rc end
+        return a.name < c.name
+    end)
+    for _, it in ipairs(picked) do out[#out + 1] = it.name end
     kind.text = table.concat(out, ", ")
 end
 
@@ -6366,9 +6388,8 @@ function T3.spinNameList(kind)
         if jutsu then
             for _, v in ipairs(jutsu:GetChildren()) do real[T3.spinNormalize(v.Name)] = v.Name end
         end
-        local sorted, missing = table.clone(spec.only), {}
-        table.sort(sorted)
-        for _, name in ipairs(sorted) do
+        local missing = {}
+        for _, name in ipairs(spec.only) do
             local game_name = real[T3.spinNormalize(name)]
             if not game_name then missing[#missing + 1] = name end
             add(game_name or name)
@@ -6891,8 +6912,29 @@ function T3.buildSpinnerCard(key, order)
     list.CanvasSize = UDim2.new()
     list.AutomaticCanvasSize = Enum.AutomaticSize.Y
     list.Visible = false
-    list.LayoutOrder = 1
+    list.LayoutOrder = 2
     list.Parent = drop
+
+    -- Search box above the list: filters the rows as you type (ignores case, spaces and hyphens, so "gold sand" finds Gold-Sand).
+    local search = Instance.new("TextBox")
+    search.Size = UDim2.new(1, 0, 0, 26)
+    search.BackgroundColor3 = Theme.Surface
+    search.BorderSizePixel = 0
+    search.Text = ""
+    search.PlaceholderText = "Search..."
+    search.TextColor3 = Theme.Accent
+    search.PlaceholderColor3 = Theme.TextMuted
+    search.Font = Enum.Font.GothamMedium
+    search.TextSize = 12
+    search.TextXAlignment = Enum.TextXAlignment.Left
+    search.ClearTextOnFocus = false
+    search.Visible = false
+    search.LayoutOrder = 1
+    search.Parent = drop
+    Instance.new("UICorner", search).CornerRadius = UDim.new(0, 6)
+    local searchPad = Instance.new("UIPadding", search)
+    searchPad.PaddingLeft = UDim.new(0, 8)
+    searchPad.PaddingRight = UDim.new(0, 8)
     Instance.new("UICorner", list).CornerRadius = UDim.new(0, 6)
     local listPad = Instance.new("UIPadding", list)
     listPad.PaddingTop = UDim.new(0, 4)
@@ -6906,10 +6948,19 @@ function T3.buildSpinnerCard(key, order)
     local open = false
     local function paintHead()
         local c = T3.spinTargetCount(kind)
-        head.Text = (open and "▴  " or "▾  ") .. "Wanted (" .. c .. "): " .. (c == 0 and "none picked" or kind.text)
+        head.Text = (open and "▴  " or "▾  ") .. (c == 0 and "none picked" or kind.text)
     end
     local S_ROW = Config.Spinner.IconSize + 6 -- row height, a little taller than the icon
+    local rows = {}
+    local function applyFilter()
+        local q = T3.spinNormalize(search.Text)
+        for _, r in ipairs(rows) do
+            r.b.Visible = q == "" or string.find(r.n, q, 1, true) ~= nil
+        end
+    end
+    search:GetPropertyChangedSignal("Text"):Connect(applyFilter)
     local function rebuild()
+        rows = {}
         for _, ch in ipairs(list:GetChildren()) do
             if ch:IsA("TextButton") or ch:IsA("TextLabel") then ch:Destroy() end
         end
@@ -6928,28 +6979,10 @@ function T3.buildSpinnerCard(key, order)
         for _, nm in ipairs(extra) do all[#all + 1] = nm end
         for _, nm in ipairs(names) do all[#all + 1] = nm end
         local icons = T3.spinIcons()
-        local iconHave = 0
-        for _, nm in ipairs(all) do
-            if icons[T3.spinNormalize(nm)] then iconHave += 1 end
-        end
-        local msgs = {}
-        if why then msgs[#msgs + 1] = tostring(why) end
-        if #all > 0 and iconHave < #all then
-            msgs[#msgs + 1] = "icons found for " .. iconHave .. " of " .. #all .. " (they are copied from the game's bag rows, details in EggzyHub_log.txt)"
-        end
-        if #msgs > 0 then
-            local note = Instance.new("TextLabel")
-            note.Size = UDim2.new(1, 0, 0, 0)
-            note.AutomaticSize = Enum.AutomaticSize.Y
-            note.TextWrapped = true
-            note.BackgroundTransparency = 1
-            note.Text = "  note: " .. table.concat(msgs, " | ")
-            note.TextColor3 = Theme.TextDim
-            note.Font = Enum.Font.Gotham
-            note.TextSize = 11
-            note.TextXAlignment = Enum.TextXAlignment.Left
-            note.LayoutOrder = 0
-            note.Parent = list
+        -- names the game's own list does not have go to the log (once per change) instead of the dropdown; the icon count is logged by T3.spinIcons
+        if why and kind.lastWhy ~= why then
+            kind.lastWhy = why
+            print("[EggzySpinList] " .. kind.label .. ": " .. tostring(why))
         end
         for i, nm in ipairs(all) do
             local n = T3.spinNormalize(nm)
@@ -6963,6 +6996,7 @@ function T3.buildSpinnerCard(key, order)
             b.AutoButtonColor = false
             b.LayoutOrder = i
             b.Parent = list
+            rows[#rows + 1] = { n = n, b = b }
             Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
             local rowPad = Instance.new("UIPadding", b)
             rowPad.PaddingLeft = UDim.new(0, Config.Spinner.IconSize + 10)
@@ -6993,13 +7027,18 @@ function T3.buildSpinnerCard(key, order)
                 paintHead()
             end)
         end
+        applyFilter()
     end
     T3.spinParseTargets(kind, kind.text or "")
     paintHead()
     head.MouseButton1Click:Connect(function()
         open = not open
         list.Visible = open
-        if open then rebuild() end
+        search.Visible = open
+        if open then
+            search.Text = ""
+            rebuild()
+        end
         paintHead()
     end)
 
@@ -7090,7 +7129,7 @@ function T3.buildSpinnerCard(key, order)
     resetBtn.BackgroundColor3 = Theme.Surface
     resetBtn.BorderSizePixel = 0
     resetBtn.AutoButtonColor = true
-    resetBtn.Text = "Reset data (back to menu + reload)"
+    resetBtn.Text = "Reset Spins"
     resetBtn.TextColor3 = Theme.Text
     resetBtn.Font = Enum.Font.GothamMedium
     resetBtn.TextSize = 12
@@ -7106,7 +7145,7 @@ function T3.buildSpinnerCard(key, order)
     saveBtn.BackgroundColor3 = Theme.Surface
     saveBtn.BorderSizePixel = 0
     saveBtn.AutoButtonColor = true
-    saveBtn.Text = "Save data (keep results + go to My Home)"
+    saveBtn.Text = "Save Spins"
     saveBtn.TextColor3 = Theme.Text
     saveBtn.Font = Enum.Font.GothamMedium
     saveBtn.TextSize = 12
