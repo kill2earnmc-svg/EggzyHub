@@ -84,10 +84,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.234-satori-secret",
+    BuildNote = "v1.7.235-cancel-once",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 234 },
+    Version = { Tweaks = 235 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -1563,29 +1563,37 @@ task.spawn(function()
 end)
 
 -- ===================== BOSS DISTANCE CHECK MONITOR =====================
+-- A boss more than 500 studs above you makes the grind say "!cancel" in chat. It says it ONCE per such case: it stays quiet while the boss is still that far above you,
+-- and can say it again only after no boss is that far above you any more, or after Money Grind was off and on again.
 task.spawn(function()
+    local cancelSent = false
     while Alive do
         task.wait(1.0)
+        local tooHigh = false
         if State.Grind and not State.Returning then
             local root, _ = getRoot()
-            if root then
-                local folder = Workspace:FindFirstChild("npc")
-                if folder then
-                    for _, m in ipairs(folder:GetChildren()) do
-                        if m:IsA("Model") then
-                            local part = m:FindFirstChild("HumanoidRootPart") or m:FindFirstChild("Head")
-                            if part then
-                                local yDiff = part.Position.Y - root.Position.Y
-                                if yDiff > 500 then
-                                    sendChat("!cancel")
-                                    task.wait(2)
-                                    break
-                                end
-                            end
+            local folder = root and Workspace:FindFirstChild("npc")
+            if folder then
+                for _, m in ipairs(folder:GetChildren()) do
+                    if m:IsA("Model") then
+                        local part = m:FindFirstChild("HumanoidRootPart") or m:FindFirstChild("Head")
+                        if part and part.Position.Y - root.Position.Y > 500 then
+                            tooHigh = true
+                            break
                         end
                     end
                 end
             end
+        else
+            cancelSent = false
+        end
+        if tooHigh then
+            if not cancelSent then
+                cancelSent = true
+                sendChat("!cancel")
+            end
+        elseif State.Grind and not State.Returning then
+            cancelSent = false
         end
     end
 end)
