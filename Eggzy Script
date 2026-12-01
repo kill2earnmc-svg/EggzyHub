@@ -84,10 +84,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.238-drop-esp-pumpkinhead",
+    BuildNote = "v1.7.239-drop-esp-outline",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 238 },
+    Version = { Tweaks = 239 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -2981,9 +2981,13 @@ end
 task.spawn(function()
     local tracked = {} -- model -> { gui, label, part }
     local emptyScans, diagDone = 0, false
+    local function dropEntry(e)
+        pcall(function() e.gui:Destroy() end)
+        pcall(function() if e.hl then e.hl:Destroy() end end)
+    end
     local function clearAll()
         for m, e in pairs(tracked) do
-            pcall(function() e.gui:Destroy() end)
+            dropEntry(e)
             tracked[m] = nil
         end
     end
@@ -2999,7 +3003,7 @@ task.spawn(function()
                     seen[m] = true
                     local e = tracked[m]
                     if e and e.part ~= part then
-                        pcall(function() e.gui:Destroy() end)
+                        dropEntry(e)
                         e = nil
                     end
                     if not e then
@@ -3019,7 +3023,20 @@ task.spawn(function()
                         label.Font = Enum.Font.GothamBlack
                         label.TextSize = 14
                         label.Parent = gui
-                        e = { gui = gui, label = label, part = part }
+                        -- the outline: a Highlight on the whole scroll model, drawn through walls. Roblox draws at most 31 Highlights at once, so only the first 20 scrolls get one.
+                        local hl
+                        if count <= 20 then
+                            hl = Instance.new("Highlight")
+                            hl.Name = "EggzyBossDropOutline"
+                            hl.Adornee = m
+                            hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                            hl.FillColor = Color3.fromRGB(255, 178, 40)
+                            hl.FillTransparency = 0.7
+                            hl.OutlineColor = Color3.fromRGB(255, 178, 40)
+                            hl.OutlineTransparency = 0
+                            hl.Parent = DropESP_Folder
+                        end
+                        e = { gui = gui, label = label, part = part, hl = hl }
                         tracked[m] = e
                         print("[EggzyESP] dropped scroll marked: " .. m:GetFullName() .. " (" .. m.ClassName .. ")")
                     end
@@ -3033,7 +3050,7 @@ task.spawn(function()
             end
             for m, e in pairs(tracked) do
                 if not seen[m] then
-                    pcall(function() e.gui:Destroy() end)
+                    dropEntry(e)
                     tracked[m] = nil
                 end
             end
