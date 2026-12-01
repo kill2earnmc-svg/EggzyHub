@@ -1,8 +1,8 @@
 -- EggzyHubEnc.lua : EggzyHub, encrypted. The key is NOT in this file, it is fetched from KEY_URL (key.txt).
 -- This is obfuscation, not real secrecy: anyone who gets key.txt can decrypt it, so keep key.txt where only you control it.
 -- Fill these two in after uploading (raw.githubusercontent.com links). Both are unset until you do.
-local KEY_URL = ""   -- raw link to key.txt
-local STUB_URL = ""  -- raw link to THIS file, used so the hub can reload itself after a teleport
+local KEY_URL = "https://raw.githubusercontent.com/kill2earnmc-svg/EggzyHub/main/key.txt"   -- raw link to key.txt
+local STUB_URL = "https://raw.githubusercontent.com/kill2earnmc-svg/EggzyHub/main/Eggzy%20Script"  -- raw link to THIS file, used so the hub can reload itself after a teleport
 local DATA = [==[
 Z0Bgk/k7Lyir2LtwgK255ZGcx9pPFhS4b4w0SYXA9Ra751rghjEVMKvdwTtud8b0PZjyal5jsThbQzQfyTiuY0H2jOtnYIRv2PGQ
 yqux39CpbzujnSEtXRzjDyl+jHcTSRJYBl+Rocs9nMd9JEKANvQ/nfxhUTOBw9rbMHHwCv6khZqIPypbXsce8uHBvV/dn/RoLifL
