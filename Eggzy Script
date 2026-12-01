@@ -84,10 +84,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.237-drop-esp-finder",
+    BuildNote = "v1.7.238-drop-esp-pumpkinhead",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 237 },
+    Version = { Tweaks = 238 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -2922,7 +2922,7 @@ end
 
 -- ===================== BOSS DROPPED SCROLL ESP =====================
 -- Marks every scroll lying in the world, using the same finder the Scroll Stealer uses (SC.candidates: scroll models in Workspace.npc and Workspace.GLOBALTIME, and Workspace
--- children named like a scroll or BOSSDROP<name>), plus any Workspace model named BOSSDROP<name> that has a scroll2 child (WrenchBossDropScan: Workspace.BOSSDROPrasentoss).
+-- children named like a scroll or BOSSDROP<name>), plus every Workspace model that has a scroll2 child and an sh part with a ClickDetector (your log: Workspace.pumpkinhead).
 -- That finder is inferred, not confirmed against every drop: each scroll it marks is printed once with its full path, and if it finds nothing while the toggle is on, it prints
 -- what scroll-like objects are within 80 studs of you, so the real name and place show up in EggzyHub_log.txt.
 -- Separate from "Boss Spawn Scrolls" (State.ESP.ScrollESP), which marks the mission scrolls that start a boss.
@@ -2930,11 +2930,13 @@ local DropESP_Folder = Instance.new("Folder")
 DropESP_Folder.Name = "EggzyBossDropESP"
 DropESP_Folder.Parent = Workspace
 
+-- A dropped scroll is a Model directly under Workspace with a scroll2 child and an sh part that holds a ClickDetector, whatever the model is called: your log showed
+-- Workspace.pumpkinhead (scroll2 + sh.ClickDetector) and your earlier scan Workspace.BOSSDROPrasentoss. It is the same test the Boss Collector uses to pick scrolls up.
 function SC.isBossDropModel(m)
-    if not m:IsA("Model") then return false end
-    local n = m.Name:lower()
-    if string.sub(n, 1, 8) ~= "bossdrop" or n:find("mission", 1, true) then return false end
-    return m:FindFirstChild("scroll2") ~= nil
+    if not m:IsA("Model") or m:FindFirstChildOfClass("Humanoid") then return false end
+    if not m:FindFirstChild("scroll2") then return false end
+    local sh = m:FindFirstChild("sh")
+    return sh ~= nil and sh:IsA("BasePart") and sh:FindFirstChildWhichIsA("ClickDetector") ~= nil
 end
 
 function SC.droppedScrolls()
