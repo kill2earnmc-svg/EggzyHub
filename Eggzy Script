@@ -84,10 +84,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.236-boss-drop-esp",
+    BuildNote = "v1.7.237-drop-esp-finder",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 236 },
+    Version = { Tweaks = 237 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -986,94 +986,6 @@ task.spawn(function()
         end
         task.wait(2.0)
     end
-end)
-
--- ===================== BOSS DROPPED SCROLL ESP =====================
--- A dropped scroll is a Model directly under Workspace whose name starts with "BOSSDROP" and that has a scroll2 child: from your WrenchBossDropScan print
--- (Workspace.BOSSDROPrasentoss, a Model with a ClickDetector and a scroll2 child) and the same test the Boss Collector uses to find scrolls to pick up.
--- This is separate from "Boss Spawn Scrolls" (State.ESP.ScrollESP), which marks the mission scrolls that start a boss.
-local DropESP_Folder = Instance.new("Folder")
-DropESP_Folder.Name = "EggzyBossDropESP"
-DropESP_Folder.Parent = Workspace
-
-local function isDroppedScroll(m)
-    if not m:IsA("Model") then return false end
-    local n = m.Name:lower()
-    if string.sub(n, 1, 8) ~= "bossdrop" or n:find("mission", 1, true) then return false end
-    return m:FindFirstChild("scroll2") ~= nil
-end
-
-local function droppedScrollPart(m)
-    local sh = m:FindFirstChild("sh")
-    if sh and sh:IsA("BasePart") then return sh end
-    local s2 = m:FindFirstChild("scroll2")
-    if s2 and s2:IsA("BasePart") then return s2 end
-    return m:FindFirstChildWhichIsA("BasePart", true)
-end
-
-task.spawn(function()
-    local tracked = {} -- model -> { gui, label }
-    local function clearAll()
-        for m, e in pairs(tracked) do
-            pcall(function() e.gui:Destroy() end)
-            tracked[m] = nil
-        end
-    end
-    while Alive do
-        if State.ESP.BossDropESP then
-            local root = getRoot()
-            local seen = {}
-            for _, m in ipairs(Workspace:GetChildren()) do
-                if isDroppedScroll(m) then
-                    local part = droppedScrollPart(m)
-                    if part then
-                        seen[m] = true
-                        local e = tracked[m]
-                        if e and e.part ~= part then
-                            pcall(function() e.gui:Destroy() end)
-                            e = nil
-                        end
-                        if not e then
-                            local gui = Instance.new("BillboardGui")
-                            gui.Name = "EggzyBossDropLabel"
-                            gui.Adornee = part
-                            gui.Size = UDim2.fromOffset(220, 44)
-                            gui.StudsOffset = Vector3.new(0, 3, 0)
-                            gui.AlwaysOnTop = true
-                            gui.MaxDistance = 100000
-                            gui.Parent = DropESP_Folder
-                            local label = Instance.new("TextLabel")
-                            label.Size = UDim2.fromScale(1, 1)
-                            label.BackgroundTransparency = 1
-                            label.TextColor3 = Color3.fromRGB(255, 178, 40)
-                            label.TextStrokeTransparency = 0
-                            label.Font = Enum.Font.GothamBlack
-                            label.TextSize = 14
-                            label.Parent = gui
-                            e = { gui = gui, label = label, part = part }
-                            tracked[m] = e
-                        end
-                        local drop = string.gsub(m.Name, "^[Bb][Oo][Ss][Ss][Dd][Rr][Oo][Pp]", "")
-                        local line = "Dropped Scroll" .. (drop ~= "" and (": " .. drop) or "")
-                        if root then
-                            line = line .. "\n" .. math.floor((part.Position - root.Position).Magnitude + 0.5) .. " studs"
-                        end
-                        e.label.Text = line
-                    end
-                end
-            end
-            for m, e in pairs(tracked) do
-                if not seen[m] then
-                    pcall(function() e.gui:Destroy() end)
-                    tracked[m] = nil
-                end
-            end
-        else
-            clearAll()
-        end
-        task.wait(0.5)
-    end
-    clearAll()
 end)
 
 -- ===================== AUTO QUEST & REMOTE FINDER =====================
@@ -3007,6 +2919,139 @@ function SC.candidates()
     for _, m in ipairs(Workspace:GetChildren()) do add(m, false) end
     return list
 end
+
+-- ===================== BOSS DROPPED SCROLL ESP =====================
+-- Marks every scroll lying in the world, using the same finder the Scroll Stealer uses (SC.candidates: scroll models in Workspace.npc and Workspace.GLOBALTIME, and Workspace
+-- children named like a scroll or BOSSDROP<name>), plus any Workspace model named BOSSDROP<name> that has a scroll2 child (WrenchBossDropScan: Workspace.BOSSDROPrasentoss).
+-- That finder is inferred, not confirmed against every drop: each scroll it marks is printed once with its full path, and if it finds nothing while the toggle is on, it prints
+-- what scroll-like objects are within 80 studs of you, so the real name and place show up in EggzyHub_log.txt.
+-- Separate from "Boss Spawn Scrolls" (State.ESP.ScrollESP), which marks the mission scrolls that start a boss.
+local DropESP_Folder = Instance.new("Folder")
+DropESP_Folder.Name = "EggzyBossDropESP"
+DropESP_Folder.Parent = Workspace
+
+function SC.isBossDropModel(m)
+    if not m:IsA("Model") then return false end
+    local n = m.Name:lower()
+    if string.sub(n, 1, 8) ~= "bossdrop" or n:find("mission", 1, true) then return false end
+    return m:FindFirstChild("scroll2") ~= nil
+end
+
+function SC.droppedScrolls()
+    local list, seen = {}, {}
+    for _, m in ipairs(SC.candidates()) do
+        seen[m] = true
+        list[#list + 1] = m
+    end
+    for _, m in ipairs(Workspace:GetChildren()) do
+        if not seen[m] and SC.isBossDropModel(m) then list[#list + 1] = m end
+    end
+    return list
+end
+
+function SC.droppedScrollPart(m)
+    local sh = m:FindFirstChild("sh")
+    if sh and sh:IsA("BasePart") then return sh end
+    local ok, part = pcall(Config.ESP.ScrollESP.Adornee, m)
+    if ok and typeof(part) == "Instance" and part:IsA("BasePart") then return part end
+    return m:FindFirstChildWhichIsA("BasePart", true)
+end
+
+-- one-time print of scroll-like things near you, for when the finder above comes up empty
+function SC.printNearbyScrolls(root)
+    local lines, scanned = {}, 0
+    for _, d in ipairs(Workspace:GetDescendants()) do
+        scanned += 1
+        if scanned % 3000 == 0 then task.wait() end
+        if #lines >= 15 then break end
+        local isPart = d:IsA("BasePart")
+        local n = d.Name:lower()
+        if (isPart or d:IsA("Model") or d:IsA("ClickDetector")) and (n:find("scroll", 1, true) or d:IsA("ClickDetector")) then
+            local part = isPart and d or (d:IsA("Model") and d:FindFirstChildWhichIsA("BasePart", true)) or (d:IsA("ClickDetector") and d.Parent and d.Parent:IsA("BasePart") and d.Parent) or nil
+            if part and (part.Position - root.Position).Magnitude <= 80 then
+                lines[#lines + 1] = d.ClassName .. " " .. d:GetFullName()
+            end
+        end
+    end
+    print("[EggzyESP] no dropped scroll found by the finder; scroll-like objects within 80 studs: " .. (#lines > 0 and ("\n  " .. table.concat(lines, "\n  ")) or "none"))
+end
+
+task.spawn(function()
+    local tracked = {} -- model -> { gui, label, part }
+    local emptyScans, diagDone = 0, false
+    local function clearAll()
+        for m, e in pairs(tracked) do
+            pcall(function() e.gui:Destroy() end)
+            tracked[m] = nil
+        end
+    end
+    while Alive do
+        if State.ESP.BossDropESP then
+            local root = getRoot()
+            local seen, count = {}, 0
+            local okL, found = pcall(SC.droppedScrolls)
+            for _, m in ipairs(okL and found or {}) do
+                local part = SC.droppedScrollPart(m)
+                if part then
+                    count += 1
+                    seen[m] = true
+                    local e = tracked[m]
+                    if e and e.part ~= part then
+                        pcall(function() e.gui:Destroy() end)
+                        e = nil
+                    end
+                    if not e then
+                        local gui = Instance.new("BillboardGui")
+                        gui.Name = "EggzyBossDropLabel"
+                        gui.Adornee = part
+                        gui.Size = UDim2.fromOffset(220, 44)
+                        gui.StudsOffset = Vector3.new(0, 3, 0)
+                        gui.AlwaysOnTop = true
+                        gui.MaxDistance = 100000
+                        gui.Parent = DropESP_Folder
+                        local label = Instance.new("TextLabel")
+                        label.Size = UDim2.fromScale(1, 1)
+                        label.BackgroundTransparency = 1
+                        label.TextColor3 = Color3.fromRGB(255, 178, 40)
+                        label.TextStrokeTransparency = 0
+                        label.Font = Enum.Font.GothamBlack
+                        label.TextSize = 14
+                        label.Parent = gui
+                        e = { gui = gui, label = label, part = part }
+                        tracked[m] = e
+                        print("[EggzyESP] dropped scroll marked: " .. m:GetFullName() .. " (" .. m.ClassName .. ")")
+                    end
+                    local drop = string.gsub(m.Name, "^[Bb][Oo][Ss][Ss][Dd][Rr][Oo][Pp]", "")
+                    local line = "Dropped Scroll" .. ((drop ~= "" and drop:lower() ~= "scroll") and (": " .. drop) or "")
+                    if root then
+                        line = line .. "\n" .. math.floor((part.Position - root.Position).Magnitude + 0.5) .. " studs"
+                    end
+                    e.label.Text = line
+                end
+            end
+            for m, e in pairs(tracked) do
+                if not seen[m] then
+                    pcall(function() e.gui:Destroy() end)
+                    tracked[m] = nil
+                end
+            end
+            if count == 0 then
+                emptyScans += 1
+                if emptyScans >= 6 and not diagDone and root then
+                    diagDone = true
+                    pcall(SC.printNearbyScrolls, root)
+                end
+            else
+                emptyScans = 0
+            end
+        else
+            clearAll()
+            emptyScans, diagDone = 0, false
+        end
+        task.wait(0.5)
+    end
+    clearAll()
+end)
 
 function SC.unbindAim()
     SC.aimPos = nil
