@@ -84,10 +84,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.235-cancel-once",
+    BuildNote = "v1.7.236-boss-drop-esp",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 235 },
+    Version = { Tweaks = 236 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -363,7 +363,7 @@ local State = {
     Returning = false, AutoRank = false,
     ScrollTrip = false, -- true while the scroll stealer is away from the grind position
     BossAlive = nil,
-    ESP = { ScrollESP = false, Players = false, BossNPCESP = false } 
+    ESP = { ScrollESP = false, BossDropESP = false, Players = false, BossNPCESP = false } 
 }
 
 -- ===================== MAP & VILLAGE DETECTOR =====================
@@ -986,6 +986,94 @@ task.spawn(function()
         end
         task.wait(2.0)
     end
+end)
+
+-- ===================== BOSS DROPPED SCROLL ESP =====================
+-- A dropped scroll is a Model directly under Workspace whose name starts with "BOSSDROP" and that has a scroll2 child: from your WrenchBossDropScan print
+-- (Workspace.BOSSDROPrasentoss, a Model with a ClickDetector and a scroll2 child) and the same test the Boss Collector uses to find scrolls to pick up.
+-- This is separate from "Boss Spawn Scrolls" (State.ESP.ScrollESP), which marks the mission scrolls that start a boss.
+local DropESP_Folder = Instance.new("Folder")
+DropESP_Folder.Name = "EggzyBossDropESP"
+DropESP_Folder.Parent = Workspace
+
+local function isDroppedScroll(m)
+    if not m:IsA("Model") then return false end
+    local n = m.Name:lower()
+    if string.sub(n, 1, 8) ~= "bossdrop" or n:find("mission", 1, true) then return false end
+    return m:FindFirstChild("scroll2") ~= nil
+end
+
+local function droppedScrollPart(m)
+    local sh = m:FindFirstChild("sh")
+    if sh and sh:IsA("BasePart") then return sh end
+    local s2 = m:FindFirstChild("scroll2")
+    if s2 and s2:IsA("BasePart") then return s2 end
+    return m:FindFirstChildWhichIsA("BasePart", true)
+end
+
+task.spawn(function()
+    local tracked = {} -- model -> { gui, label }
+    local function clearAll()
+        for m, e in pairs(tracked) do
+            pcall(function() e.gui:Destroy() end)
+            tracked[m] = nil
+        end
+    end
+    while Alive do
+        if State.ESP.BossDropESP then
+            local root = getRoot()
+            local seen = {}
+            for _, m in ipairs(Workspace:GetChildren()) do
+                if isDroppedScroll(m) then
+                    local part = droppedScrollPart(m)
+                    if part then
+                        seen[m] = true
+                        local e = tracked[m]
+                        if e and e.part ~= part then
+                            pcall(function() e.gui:Destroy() end)
+                            e = nil
+                        end
+                        if not e then
+                            local gui = Instance.new("BillboardGui")
+                            gui.Name = "EggzyBossDropLabel"
+                            gui.Adornee = part
+                            gui.Size = UDim2.fromOffset(220, 44)
+                            gui.StudsOffset = Vector3.new(0, 3, 0)
+                            gui.AlwaysOnTop = true
+                            gui.MaxDistance = 100000
+                            gui.Parent = DropESP_Folder
+                            local label = Instance.new("TextLabel")
+                            label.Size = UDim2.fromScale(1, 1)
+                            label.BackgroundTransparency = 1
+                            label.TextColor3 = Color3.fromRGB(255, 178, 40)
+                            label.TextStrokeTransparency = 0
+                            label.Font = Enum.Font.GothamBlack
+                            label.TextSize = 14
+                            label.Parent = gui
+                            e = { gui = gui, label = label, part = part }
+                            tracked[m] = e
+                        end
+                        local drop = string.gsub(m.Name, "^[Bb][Oo][Ss][Ss][Dd][Rr][Oo][Pp]", "")
+                        local line = "Dropped Scroll" .. (drop ~= "" and (": " .. drop) or "")
+                        if root then
+                            line = line .. "\n" .. math.floor((part.Position - root.Position).Magnitude + 0.5) .. " studs"
+                        end
+                        e.label.Text = line
+                    end
+                end
+            end
+            for m, e in pairs(tracked) do
+                if not seen[m] then
+                    pcall(function() e.gui:Destroy() end)
+                    tracked[m] = nil
+                end
+            end
+        else
+            clearAll()
+        end
+        task.wait(0.5)
+    end
+    clearAll()
 end)
 
 -- ===================== AUTO QUEST & REMOTE FINDER =====================
@@ -5833,10 +5921,13 @@ do
     createToggle(body, "ESP Players", 1, function() return State.ESP.Players end, function(v)
         State.ESP.Players = v
     end)
-    createToggle(body, "ESP Scrolls", 2, function() return State.ESP.ScrollESP end, function(v)
+    createToggle(body, "Boss Spawn Scrolls", 2, function() return State.ESP.ScrollESP end, function(v)
         State.ESP.ScrollESP = v
     end)
-    createToggle(body, "ESP Boss NPCs", 3, function() return State.ESP.BossNPCESP end, function(v)
+    createToggle(body, "Boss Dropped Scrolls", 3, function() return State.ESP.BossDropESP end, function(v)
+        State.ESP.BossDropESP = v
+    end)
+    createToggle(body, "ESP Boss NPCs", 4, function() return State.ESP.BossNPCESP end, function(v)
         State.ESP.BossNPCESP = v
     end)
 end
@@ -7206,6 +7297,7 @@ closeBtn.MouseButton1Click:Connect(function()
     forceReleaseInputs()
     pcall(function() getgenv().EggzyPanic = nil end)
     pcall(function() ESP_Folder:Destroy() end)
+    pcall(function() DropESP_Folder:Destroy() end)
     for _, conn in ipairs(connections) do
         if typeof(conn) == "RBXScriptConnection" then
             conn:Disconnect()
