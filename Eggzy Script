@@ -85,10 +85,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.242-whitelist-removed",
+    BuildNote = "v1.7.245-rell-farm-captured",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 242 },
+    Version = { Tweaks = 245 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -7366,6 +7366,7 @@ closeBtn.MouseButton1Click:Connect(function()
     Alive = false
     State.Mentor = false
     pcall(T3.stopCollector)
+    pcall(T3.rellStop)
     pcall(T3.stopAutoBuy)
     pcall(T3.stopSpinner, "element")
     pcall(T3.stopSpinner, "bloodline")
@@ -7396,6 +7397,278 @@ closeBtn.MouseButton1Click:Connect(function()
     print("[EggzyHub] Unloaded completely.")
 end)
 
+-- ===================== RELL COINS FARM =====================
+-- Toggle on the Auto page. One round = go into a private open-world server, join a village, become kage, then wait until your Rell Coins amount goes up; when it does,
+-- it creates a new private server and does the round again. The hub reloads itself after each hop (same queue_on_teleport loader the Boss Collector uses) and the farm continues.
+-- What is known and where it came from:
+--   FROM YOU: the round (private open-world server -> village -> kage -> wait for the amount to rise -> again).
+--   FROM THE BOSS COLLECTOR (captured with WrenchSpyLite): startevent:FireServer("createprivateserver", <place id of the map button in Main.ingame.Menu.ArenaTab.List>),
+--     needs the gamepasses.privateservers pass, and Workspace.playerps exists while you are in a private server.
+--   FROM THE DOGEHUB V2 SCRIPT: the Rell Coins amount is the text of PlayerGui.Main.Ryo2.amt, with thousands written like "20(K)". UNVERIFIED that it is the Rell Coins label on this build.
+--   UNKNOWN (no value in anything you gave me, so they are UNSET and gate the farm visibly instead of being guessed):
+--     MapName   = which map button is the open-world map
+--     VillageCall = the remote call that joins a village, KageCall = the remote call that makes you kage.
+--   To fill them: run WrenchSpy, join a village by hand and become kage by hand, and paste the log. Each call is written as { remote = "startevent", args = { ... } }, or, if it is an NPC you talk to, as { talk = { "Folder", "NPC name" } } (path under Workspace; its CLIENTTALK is fired with your player).
+--   CAPTURED (WrenchSpy, your session): play + createprivateserver 5943872934 from the menu, then choosevill "vill" "Blaze" and choosevill "occ" "kage" in the new server. Now filled in below.
+-- NOT VERIFIED in game: everything above, and whether the amount rises while you stay kage.
+Config.RellFarm = {
+    -- From your WrenchSpy capture (menu place 4616652839, then the private open world): FireServer("play"), then FireServer("createprivateserver", 5943872934);
+    -- in the new server LocalPlayer.choosevill:FireServer("vill", "Blaze") and 3.5 s later LocalPlayer.choosevill:FireServer("occ", "kage").
+    MapPlace     = 5943872934, -- place id sent to createprivateserver (from the capture). Set to nil to pick the map by MapName from the arena list instead.
+    MenuPlace    = 4616652839, -- the menu place in the capture; there the game sent "play" 0.5 s before createprivateserver, so the farm does the same from there (UNVERIFIED that "play" is needed)
+    MapName      = "",         -- only used when MapPlace is nil: exact name of the open-world button in the arena map list (case-insensitive)
+    VillageCall  = { remote = "choosevill", args = { "vill", "Blaze" } }, -- from the capture, village Blaze. Change the second argument for another village.
+    KageCall     = { remote = "choosevill", args = { "occ", "kage" } },   -- from the capture
+    CoinsPath    = { "Main", "Ryo2", "amt" }, -- under PlayerGui, from the DogeHub V2 script (unverified)
+    Poll         = 2,      -- seconds between reads of the amount
+    LoadWait     = 8,      -- seconds to let a fresh private server load before the village call (uncalibrated)
+    VillageWait  = 4,      -- seconds between the village call and the kage call (uncalibrated)
+    KageWait     = 4,      -- seconds after the kage call before the baseline amount is read (uncalibrated)
+    UnreadableMax = 30,    -- seconds the amount may stay unreadable before the farm stops
+    RiseTimeout  = 1800,   -- seconds to wait for the amount to rise before the farm stops (uncalibrated)
+    HopWait      = 40,     -- seconds to wait for the teleport after createprivateserver (uncalibrated)
+    ResumeFile   = "EggzyRellFarm.txt",
+    ResumeWindow = 300,
+    Status       = "idle",
+    Rounds       = 0,
+}
+State.RellFarm = false
+
+-- pure: "20(K)", "20K", "1,250", "1.5K" -> number; anything else -> nil (never 0)
+function T3.rellParse(text)
+    if type(text) ~= "string" then return nil end
+    local s = text:gsub("[%s,]", "")
+    local num, k = s:match("^(%d+%.?%d*)%(?([Kk]?)%)?$")
+    num = tonumber(num)
+    if not num then return nil end
+    if k ~= "" then num = num * 1000 end
+    return num
+end
+
+function T3.rellCoins()
+    local node = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    for _, name in ipairs(Config.RellFarm.CoinsPath) do
+        node = node and node:FindFirstChild(name)
+    end
+    if not (node and node:IsA("TextLabel")) then return nil, "label not found (PlayerGui." .. table.concat(Config.RellFarm.CoinsPath, ".") .. ")" end
+    local n = T3.rellParse(node.Text)
+    if not n then return nil, "could not read '" .. tostring(node.Text) .. "'" end
+    return n
+end
+
+-- Workspace.playerps comes from the Boss Collector, game.PrivateServerId (non-empty in a reserved/private server) is the Roblox-side check. UNVERIFIED which one the open world shows.
+function T3.rellInPrivate()
+    return Workspace:FindFirstChild("playerps") ~= nil or game.PrivateServerId ~= ""
+end
+
+function T3.rellMaps()
+    local maps, seen = {}, {}
+    local gui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    local main = gui and gui:FindFirstChild("Main")
+    local menu = main and main:FindFirstChild("ingame") and main.ingame:FindFirstChild("Menu")
+    local arena = menu and menu:FindFirstChild("ArenaTab")
+    local list = arena and arena:FindFirstChild("List")
+    if not list then return maps end
+    for _, m in ipairs(list:GetChildren()) do
+        local pv = m:FindFirstChild("place")
+        local pid = pv and pv:IsA("ValueBase") and tonumber(pv.Value)
+        if pid and not seen[pid] then
+            seen[pid] = true
+            maps[#maps + 1] = { name = m.Name, place = pid }
+        end
+    end
+    return maps
+end
+
+-- returns true when the call was sent, or false plus a reason
+function T3.rellFire(call, what)
+    -- NPC form: { talk = { "Folder", "NPC" } } = path under Workspace to the NPC; its CLIENTTALK remote is fired with LocalPlayer, the same call the Mentor and Boss Collector use on their givers
+    if type(call) == "table" and type(call.talk) == "table" then
+        local node = Workspace
+        for _, name in ipairs(call.talk) do node = node and node:FindFirstChild(name) end
+        local talk = node and (node:FindFirstChild("CLIENTTALK") or node:FindFirstChild("CLIENTTALK", true))
+        if not (talk and talk:IsA("BaseRemoteEvent")) then return false, what .. ": CLIENTTALK not found under Workspace." .. table.concat(call.talk, ".") end
+        local ok, err = pcall(talk.FireServer, talk, LocalPlayer)
+        if not ok then return false, what .. " failed: " .. tostring(err) end
+        return true
+    end
+    if type(call) ~= "table" or type(call.remote) ~= "string" or type(call.args) ~= "table" then
+        return false, what .. " is unset"
+    end
+    local r = LocalPlayer:FindFirstChild(call.remote)
+    if not (r and r:IsA("BaseRemoteEvent")) then return false, what .. ": remote '" .. call.remote .. "' not found" end
+    local ok, err = pcall(r.FireServer, r, table.unpack(call.args))
+    if not ok then return false, what .. " failed: " .. tostring(err) end
+    return true
+end
+
+-- returns only when the hop did NOT happen (a successful teleport ends this script); the value is the reason
+function T3.rellHop(rounds)
+    local R = Config.RellFarm
+    local startevent = LocalPlayer:FindFirstChild("startevent")
+    if not (startevent and startevent:IsA("BaseRemoteEvent")) then return "startevent not found" end
+    local passes = LocalPlayer:FindFirstChild("gamepasses")
+    if not (passes and passes:FindFirstChild("privateservers")) then return "you do not have the privateservers gamepass, the game would only open its purchase prompt" end
+    local pick
+    if R.MapPlace then
+        pick = { name = "open world", place = R.MapPlace }
+    else
+        local maps = T3.rellMaps()
+        if #maps == 0 then return "MapPlace is unset and the map list (Main.ingame.Menu.ArenaTab.List) was not found" end
+        local want = string.lower((R.MapName or ""):gsub("^%s+", ""):gsub("%s+$", ""))
+        local names = {}
+        for _, m in ipairs(maps) do
+            names[#names + 1] = m.name
+            if want ~= "" and string.lower(m.name) == want then pick = m end
+        end
+        if want == "" then return "MapPlace and MapName are both unset. Maps on the list: " .. table.concat(names, ", ") end
+        if not pick then return "no map named '" .. R.MapName .. "'. Maps on the list: " .. table.concat(names, ", ") end
+    end
+    local q = queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport)
+    if not q then return "this executor has no queue_on_teleport" end
+    local loader, note = T3.findReloadLoader()
+    if not loader then return "no reload source for the hub: " .. tostring(note) end
+    local code = 'repeat task.wait() until game:IsLoaded() and game:GetService("Players").LocalPlayer\n' .. loader
+    if writefile then
+        pcall(writefile, R.ResumeFile, table.concat({ tostring(os.time()), tostring(game.JobId), tostring(rounds) }, "|"))
+    end
+    pcall(q, code)
+    print("[EggzyRell] createprivateserver for " .. pick.name .. " (" .. string.format("%d", pick.place) .. ")")
+    if R.MenuPlace and game.PlaceId == R.MenuPlace then
+        pcall(startevent.FireServer, startevent, "play")
+        task.wait(0.5)
+    end
+    pcall(startevent.FireServer, startevent, "createprivateserver", pick.place)
+    local t0 = os.clock()
+    local nextQ = t0 + 10
+    while State.RellFarm and Alive and os.clock() - t0 < R.HopWait do
+        task.wait(1)
+        if os.clock() >= nextQ then nextQ = os.clock() + 10 pcall(q, code) end
+    end
+    if writefile then pcall(writefile, R.ResumeFile, "0") end
+    return "createprivateserver was sent but no teleport happened within " .. R.HopWait .. " s"
+end
+
+function T3.rellRun(rounds)
+    local R = Config.RellFarm
+    R.Rounds = rounds or 0
+    local function on() return State.RellFarm and Alive end
+    local function say(msg)
+        R.Status = msg
+        print("[EggzyRell " .. os.date("%H:%M:%S") .. "] " .. msg)
+    end
+    local needHop = not T3.rellInPrivate()
+    while on() do
+        if needHop then
+            say("creating a private server (round " .. (R.Rounds + 1) .. ")")
+            local why = T3.rellHop(R.Rounds)
+            if not on() then break end
+            say("stopped: " .. tostring(why))
+            State.RellFarm = false
+            break
+        end
+        say("in a private server, loading")
+        task.wait(R.LoadWait)
+        if not on() then break end
+        local sent, why = T3.rellFire(R.VillageCall, "VillageCall")
+        if not sent then say("stopped: " .. why .. " (join a village and become kage by hand with WrenchSpy running, then paste the log)") State.RellFarm = false break end
+        say("village call sent")
+        task.wait(R.VillageWait)
+        if not on() then break end
+        sent, why = T3.rellFire(R.KageCall, "KageCall")
+        if not sent then say("stopped: " .. why) State.RellFarm = false break end
+        say("kage call sent")
+        task.wait(R.KageWait)
+        local baseline, t0 = nil, os.clock()
+        while on() and not baseline do
+            local n, reason = T3.rellCoins()
+            if n then baseline = n
+            elseif os.clock() - t0 > R.UnreadableMax then say("stopped: Rell Coins amount not readable: " .. tostring(reason)) State.RellFarm = false
+            else task.wait(1) end
+            if not State.RellFarm then break end
+        end
+        if not (on() and baseline) then break end
+        say("waiting for the amount to rise above " .. string.format("%.0f", baseline))
+        local risen = false
+        local tw = os.clock()
+        while on() and not risen do
+            task.wait(R.Poll)
+            local n = T3.rellCoins()
+            if n and n > baseline then
+                risen = true
+                R.Rounds = R.Rounds + 1
+                say("amount rose to " .. string.format("%.0f", n) .. " (round " .. R.Rounds .. " done)")
+            elseif os.clock() - tw > R.RiseTimeout then
+                say("stopped: the amount did not rise within " .. R.RiseTimeout .. " s")
+                State.RellFarm = false
+            end
+        end
+        needHop = true
+    end
+end
+
+function T3.rellStart(rounds)
+    if T3.rellRunning then return end
+    T3.rellRunning = true
+    State.RellFarm = true
+    Config.RellFarm.Status = "starting..."
+    task.spawn(function()
+        local ok, err = pcall(T3.rellRun, rounds)
+        if not ok then
+            print("[EggzyRell] stopped by an error: " .. tostring(err))
+            Config.RellFarm.Status = "stopped by an error: " .. tostring(err)
+        end
+        State.RellFarm = false
+        T3.rellRunning = false
+    end)
+end
+
+function T3.rellStop()
+    State.RellFarm = false
+end
+
+-- after a hop: the flag file written by T3.rellHop says this is a continuation
+function T3.rellResume()
+    local R = Config.RellFarm
+    if not (isfile and readfile and isfile(R.ResumeFile)) then return end
+    local okR, txt = pcall(readfile, R.ResumeFile)
+    if writefile then pcall(writefile, R.ResumeFile, "0") end
+    if not okR or type(txt) ~= "string" then return end
+    local ts, job, rounds = txt:match("^(%d+)|([^|]*)|(%d+)$")
+    ts = tonumber(ts)
+    if ts and math.abs(os.time() - ts) <= R.ResumeWindow and job ~= tostring(game.JobId) then
+        print("[EggzyRell] resuming after a hop, rounds done: " .. rounds)
+        T3.rellStart(tonumber(rounds))
+    end
+end
+
+do
+    local card, body = createCard(autoPage, "Rell Coins Farm", 8)
+    createToggle(body, "Rell Coins Farm", 1, function() return State.RellFarm == true end, function(v)
+        if v then T3.rellStart(0) else T3.rellStop() end
+    end)
+    local lbl = Instance.new("TextLabel")
+    lbl.Name = "RellFarmStatus"
+    lbl.Size = UDim2.new(1, 0, 0, 48)
+    lbl.BackgroundTransparency = 1
+    lbl.TextWrapped = true
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.TextYAlignment = Enum.TextYAlignment.Top
+    lbl.Font = Enum.Font.Gotham
+    lbl.TextSize = 11
+    lbl.TextColor3 = Theme.TextDim
+    lbl.LayoutOrder = 2
+    lbl.Text = "status: idle"
+    lbl.Parent = body
+    task.spawn(function()
+        while lbl.Parent and Alive do
+            lbl.Text = "status: " .. tostring(Config.RellFarm.Status)
+            task.wait(0.5)
+        end
+    end)
+end
+
 pcall(T3.collectorResume)
+pcall(T3.rellResume)
 pcall(T3.autoBuyResume)
 print("[EggzyHub] Loaded successfully.")
