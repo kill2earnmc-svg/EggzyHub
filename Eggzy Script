@@ -85,10 +85,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.250-webhook-total-spins",
+    BuildNote = "v1.7.252-spinner-save-one-keep-spinning",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 250 },
+    Version = { Tweaks = 252 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -3602,6 +3602,7 @@ local function createToggle(parent, label, order, getState, setState, gated)
     nameLabel.Font = Enum.Font.GothamMedium
     nameLabel.TextSize = 12
     nameLabel.TextXAlignment = Enum.TextXAlignment.Left
+    nameLabel.TextWrapped = true
     nameLabel.Parent = row
 
     local status = Instance.new("TextLabel")
@@ -6365,6 +6366,11 @@ function T3.spinSetText(kind)
             if not kind.targets[n] then kind.totals[n] = nil end
         end
     end
+    if #picked > 0 and kind.saved then
+        for n in pairs(kind.saved) do
+            if not kind.targets[n] then kind.saved[n] = nil end
+        end
+    end
 end
 
 -- every spin call of a round counts for every name currently in the selection, saved at once so a reset or rejoin keeps it
@@ -6550,7 +6556,11 @@ function T3.spinSave()
         lines[#lines + 1] = key .. ".targets=" .. (tostring(kind.text):gsub("[\r\n]", " "))
         lines[#lines + 1] = key .. ".slots=" .. table.concat(bits)
         lines[#lines + 1] = key .. ".keep=" .. tostring(kind.keep)
-        lines[#lines + 1] = key .. ".needall=" .. (kind.needAll and "1" or "0")
+        lines[#lines + 1] = key .. ".multisave=" .. (kind.multiSave and "1" or "0")
+        local sv = {}
+        for n, s in pairs(kind.saved or {}) do sv[#sv + 1] = n .. ":" .. string.format("%d", s) end
+        table.sort(sv)
+        lines[#lines + 1] = key .. ".saved=" .. table.concat(sv, ",")
         lines[#lines + 1] = key .. ".enabled=" .. ((State.Spinner[key] == true or kind.wantEnabled == true) and "1" or "0")
         local tot = {}
         for n, c in pairs(kind.totals or {}) do tot[#tot + 1] = n .. ":" .. string.format("%d", c) end
@@ -6593,8 +6603,14 @@ function T3.spinLoad()
             elseif field == "keep" then
                 local n = tonumber(val)
                 if n and n == n and n >= 0 and n < 1e9 then kind.keep = math.floor(n) end
-            elseif field == "needall" then
-                kind.needAll = (val == "1")
+            elseif field == "multisave" then
+                kind.multiSave = (val == "1")
+            elseif field == "saved" then
+                kind.saved = {}
+                for n, s in val:gmatch("([^:,]+):(%d+)") do
+                    local slot = tonumber(s)
+                    if slot and slot >= 1 and slot <= S.Slots then kind.saved[n] = slot end
+                end
             elseif field == "enabled" then
                 kind.wantEnabled = (val == "1")
             elseif field == "totals" then
@@ -6671,14 +6687,14 @@ end
 -- A wanted name was found: log it, then run the same save as the Save Spins button (keep call, then the teleport to My Home).
 -- Only when this run actually spun (spun > 0), so switching a spinner on while a slot already holds a wanted name does not teleport you away.
 -- Config.Spinner.SaveOnHit = false turns the automatic save off.
--- pure: builds the Discord message (laid out like the DogeHub V2 spinner embeds, purple bar 9324245 from that script).
+-- pure: builds the Discord message (laid out like the DogeHub V2 spinner embeds, bar color 16761856 = Eggzy yellow 255,196,0).
 -- items = { { name = "Chaos", slot = 1, total = 120 }, ... } (total = spins counted since that name was put in the selection), label = "Bloodline" or "Element". One embed per slot that holds a wanted name, then one embed with the spins used.
 function T3.spinHookPayload(playerName, label, items, spun, timeText)
     local embeds = {}
     for _, it in ipairs(items) do
         embeds[#embeds + 1] = {
             title = label .. " obtained in slot " .. tostring(it.slot) .. ":",
-            color = 9324245,
+            color = 16761856,
             description = tostring(it.name),
             fields = {
                 { name = "Local Time:", value = tostring(timeText), inline = true },
@@ -6691,7 +6707,7 @@ function T3.spinHookPayload(playerName, label, items, spun, timeText)
         local title = #items == 1 and "Total spins used:" or ("Total spins used (" .. tostring(it.name) .. "):")
         totalFields[#totalFields + 1] = { name = title, value = tostring(it.total or spun), inline = true }
     end
-    embeds[#embeds + 1] = { color = 9324245, fields = totalFields }
+    embeds[#embeds + 1] = { color = 16761856, fields = totalFields }
     return { content = "@everyone", embeds = embeds }
 end
 
@@ -6779,10 +6795,53 @@ function T3.startSpinner(key)
                     todo[#todo + 1] = i
                 end
             end
-            if kind.needAll then
+            kind.saved = kind.saved or {}
+            if kind.multiSave and T3.spinTargetCount(kind) > 1 then
+                -- "save one and keep spinning": each wanted name is saved once. A name whose saved slot no longer holds it is forgotten.
+                for n, s in pairs(kind.saved) do
+                    local cur = slots[s]
+                    if cur == nil or T3.spinNormalize(cur) ~= n then kind.saved[n] = nil end
+                end
+                local keepSlots, newHeld = {}, {}
+                for _, i in ipairs(held) do
+                    local n = T3.spinNormalize(slots[i])
+                    local at = kind.saved[n]
+                    if at == nil then
+                        newHeld[#newHeld + 1] = i
+                        keepSlots[#keepSlots + 1] = i
+                    elseif at == i then
+                        keepSlots[#keepSlots + 1] = i
+                    else
+                        todo[#todo + 1] = i   -- the same name again in another slot: no save, that slot is spun again
+                    end
+                end
+                held = keepSlots
+                if #newHeld > 0 then
+                    for _, i in ipairs(newHeld) do kind.saved[T3.spinNormalize(slots[i])] = i end
+                    local remaining = 0
+                    for n in pairs(kind.targets) do if kind.saved[n] == nil then remaining += 1 end end
+                    if spun == 0 then
+                        -- already in your slots when the spinner was switched on: counts as owned, no save, no message
+                        T3.spinSave()
+                        if remaining == 0 then
+                            kind.saved = {}
+                            return finish("done: your slots already hold every name you picked")
+                        end
+                    elseif remaining > 0 and #todo > 0 then
+                        pcall(T3.spinSendHook, key, newHeld, slots, spun)
+                        local got = {}
+                        for _, i in ipairs(newHeld) do got[#got + 1] = tostring(slots[i]) end
+                        if T3.spinRollback(key, "got " .. table.concat(got, ", ") .. ", saved, keeps spinning for the rest", true) then return end
+                        return finish("stopped: could not save and go to the menu: " .. tostring(kind.status))
+                    else
+                        kind.saved = {}   -- the run is over, the next start begins clean
+                        finish(string.format("done: every picked name is saved (%d spins used), saved as OFF", spun))
+                        return T3.spinHit(key, spun, newHeld, slots)
+                    end
+                end
                 if #todo == 0 then
-                    finish(string.format("done: every picked slot holds a wanted name (%d spins used), saved as OFF", spun))
-                    return T3.spinHit(key, spun, held, slots)
+                    kind.saved = {}
+                    return finish("done: every picked slot holds a name you wanted (pick more slots to look for the rest)")
                 end
             elseif #held > 0 then
                 local hs = held[1]
@@ -6848,7 +6907,9 @@ function T3.startSpinner(key)
     end)
 end
 
-function T3.spinRollback(key, why)
+-- saveMode = true: the "save one and keep spinning" step. Sends the keep call (SaveArgs) instead of the reset call, waits SaveWait, goes to the menu, and does NOT set the
+-- reset marker (no spins are being restored). The spinners stay marked ON so the reloaded hub resumes them.
+function T3.spinRollback(key, why, saveMode)
     local S = Config.Spinner
     local kind = S.Kinds[key]
     if T3.spinRollingBack then return false end
@@ -6884,22 +6945,26 @@ function T3.spinRollback(key, why)
     end
     local spinsAtReset = T3.spinCount()
     -- Band call first, with the loops already stopped so no spin can slip in after it, then the one-frame gap, then the teleport.
-    local okB, errB = pcall(function() bandRem:FireServer(table.unpack(S.BandArgs)) end)
+    local okB, errB = pcall(function() bandRem:FireServer(table.unpack(saveMode and S.SaveArgs or S.BandArgs)) end)
     if not okB then
         for _, k in ipairs(flagged) do S.Kinds[k].wantEnabled = false end
         T3.spinRollingBack = false
         kind.status = "can't reset: the band call failed: " .. tostring(errB) .. " (not teleporting, spinners are stopped)"
         return false
     end
-    task.wait(S.BandWait)
-    T3.spinMeta.resetflag = true
-    T3.spinMeta.resetfrom = spinsAtReset
+    task.wait(saveMode and S.SaveWait or S.BandWait)
+    if not saveMode then
+        T3.spinMeta.resetflag = true
+        T3.spinMeta.resetfrom = spinsAtReset
+    end
     T3.spinSave()
-    kind.status = "resetting (" .. tostring(why) .. "): band call sent, teleporting to the menu, the hub reloads there"
+    kind.status = (saveMode and "saving (" or "resetting (") .. tostring(why) .. "): " .. (saveMode and "keep" or "band") .. " call sent, teleporting to the menu, the hub reloads there"
     local okT, errT = pcall(function() game:GetService("TeleportService"):Teleport(game.PlaceId, LocalPlayer) end)
     if not okT then
-        T3.spinMeta.resetflag = false
-        T3.spinMeta.resetfrom = nil
+        if not saveMode then
+            T3.spinMeta.resetflag = false
+            T3.spinMeta.resetfrom = nil
+        end
         T3.spinSave()
         T3.spinRollingBack = false
         kind.status = "teleport failed AFTER the band call was sent: " .. tostring(errT) .. " (press reset again to retry; the spinners stay off)"
@@ -6957,7 +7022,7 @@ function T3.buildSpinnerCard(key, order)
     local kind = Config.Spinner.Kinds[key]
     local card, body = createCard(spinnerPage, kind.label, order)
     createToggle(body, "Auto " .. kind.label, 1, function() return State.Spinner[key] == true end, function(v)
-        if v then T3.startSpinner(key) else T3.stopSpinner(key) end
+        if v then kind.saved = {} T3.startSpinner(key) else T3.stopSpinner(key) end
     end, function()
         return kind.call == nil or T3.spinTargetCount(kind) == 0 or #T3.spinPicked(kind) == 0
     end)
@@ -7218,8 +7283,8 @@ function T3.buildSpinnerCard(key, order)
         T3.spinParseKeep(kind, keepBox.Text)
     end)
 
-    createToggle(body, "Stop only when every picked slot has one", 8, function() return kind.needAll == true end, function(v)
-        kind.needAll = v
+    createToggle(body, "If you have multiple selected, it saves one and keeps spinning", 8, function() return kind.multiSave == true end, function(v)
+        kind.multiSave = v
         T3.spinSave()
     end)
 
