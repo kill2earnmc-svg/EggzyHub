@@ -85,10 +85,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.248-spinner-webhook",
+    BuildNote = "v1.7.250-webhook-total-spins",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 248 },
+    Version = { Tweaks = 250 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -6236,7 +6236,7 @@ Config.Spinner = {
     -- Save data button. Source: the same working DogeHub V2 capture (WrenchLoadSpy, its "Save Spins Data" -> Yes path and its Stepped save watcher), which does
     --   LocalPlayer.startevent:FireServer("band", "Eye") ; notify ; wait(1) ; LocalPlayer.startevent:FireServer("arenateleport", 5451410109)
     -- and its notice calls 5451410109 "My Home". DERIVED, not verified here: that this keeps the current spin results on this build (what the server does with "Eye" was not seen).
-    -- Discord webhook: when a spinner finds a wanted name it posts "@everyone <your account name> has gotten <name> in slot <n>" to this webhook (before the save/teleport).
+    -- Discord webhook: when a spinner finds a wanted name it posts an @everyone message with an embed "<Bloodline/Element> obtained in slot <n>:", the name, local time and your account name, plus a second embed with the spins used (before the save/teleport).
     -- Paste the webhook URL on the Spinner page; it is saved in SaveFile in plain text. Empty = no message. UNVERIFIED here: that your executor's request function reaches Discord.
     Webhook          = { Url = "" },
     SaveOnHit        = true,                       -- when a spinner finds a wanted name, run the save below by itself (same as pressing Save Spins)
@@ -6359,6 +6359,19 @@ function T3.spinSetText(kind)
     end)
     for _, it in ipairs(picked) do out[#out + 1] = it.name end
     kind.text = table.concat(out, ", ")
+    -- spins counted per name since it was put in the selection: a name taken out of the selection loses its count (an empty selection is ignored, the list may just not be read yet)
+    if #picked > 0 and kind.totals then
+        for n in pairs(kind.totals) do
+            if not kind.targets[n] then kind.totals[n] = nil end
+        end
+    end
+end
+
+-- every spin call of a round counts for every name currently in the selection, saved at once so a reset or rejoin keeps it
+function T3.spinAddTotals(kind, count)
+    kind.totals = kind.totals or {}
+    for n in pairs(kind.targets) do kind.totals[n] = (kind.totals[n] or 0) + count end
+    T3.spinSave()
 end
 
 -- The spinnable names for the dropdown, read from the game now. Returns the list and, when it could not be built, why.
@@ -6539,6 +6552,10 @@ function T3.spinSave()
         lines[#lines + 1] = key .. ".keep=" .. tostring(kind.keep)
         lines[#lines + 1] = key .. ".needall=" .. (kind.needAll and "1" or "0")
         lines[#lines + 1] = key .. ".enabled=" .. ((State.Spinner[key] == true or kind.wantEnabled == true) and "1" or "0")
+        local tot = {}
+        for n, c in pairs(kind.totals or {}) do tot[#tot + 1] = n .. ":" .. string.format("%d", c) end
+        table.sort(tot)
+        lines[#lines + 1] = key .. ".totals=" .. table.concat(tot, ",")
     end
     local ok, err = pcall(writefile, S.SaveFile, table.concat(lines, "\n"))
     T3.spinSaveNote = ok and nil or ("saving failed: " .. tostring(err))
@@ -6580,6 +6597,12 @@ function T3.spinLoad()
                 kind.needAll = (val == "1")
             elseif field == "enabled" then
                 kind.wantEnabled = (val == "1")
+            elseif field == "totals" then
+                kind.totals = {}
+                for n, c in val:gmatch("([^:,]+):(%d+)") do
+                    local cnt = tonumber(c)
+                    if cnt and cnt >= 0 and cnt < 1e9 then kind.totals[n] = cnt end
+                end
             end
         end
     end
@@ -6648,15 +6671,32 @@ end
 -- A wanted name was found: log it, then run the same save as the Save Spins button (keep call, then the teleport to My Home).
 -- Only when this run actually spun (spun > 0), so switching a spinner on while a slot already holds a wanted name does not teleport you away.
 -- Config.Spinner.SaveOnHit = false turns the automatic save off.
--- pure: items = { { name = "Chaos", slot = 1 }, ... } -> the Discord message text
-function T3.spinHookText(playerName, items)
-    local parts = {}
-    for _, it in ipairs(items) do parts[#parts + 1] = tostring(it.name) .. " in slot " .. tostring(it.slot) end
-    return "@everyone " .. tostring(playerName) .. " has gotten " .. table.concat(parts, ", ")
+-- pure: builds the Discord message (laid out like the DogeHub V2 spinner embeds, purple bar 9324245 from that script).
+-- items = { { name = "Chaos", slot = 1, total = 120 }, ... } (total = spins counted since that name was put in the selection), label = "Bloodline" or "Element". One embed per slot that holds a wanted name, then one embed with the spins used.
+function T3.spinHookPayload(playerName, label, items, spun, timeText)
+    local embeds = {}
+    for _, it in ipairs(items) do
+        embeds[#embeds + 1] = {
+            title = label .. " obtained in slot " .. tostring(it.slot) .. ":",
+            color = 9324245,
+            description = tostring(it.name),
+            fields = {
+                { name = "Local Time:", value = tostring(timeText), inline = true },
+                { name = "Player:", value = tostring(playerName), inline = true },
+            },
+        }
+    end
+    local totalFields = {}
+    for _, it in ipairs(items) do
+        local title = #items == 1 and "Total spins used:" or ("Total spins used (" .. tostring(it.name) .. "):")
+        totalFields[#totalFields + 1] = { name = title, value = tostring(it.total or spun), inline = true }
+    end
+    embeds[#embeds + 1] = { color = 9324245, fields = totalFields }
+    return { content = "@everyone", embeds = embeds }
 end
 
 -- sends text to the webhook; returns true, or false plus a reason (the URL itself is never printed or logged)
-function T3.spinPostHook(text, ping)
+function T3.spinPostHook(message, ping)
     local url = tostring(Config.Spinner.Webhook.Url or ""):gsub("%s", "")
     if url == "" then return false, "no webhook URL set" end
     local low = url:lower()
@@ -6667,7 +6707,7 @@ function T3.spinPostHook(text, ping)
     if not okUrl then return false, "that does not look like a Discord webhook URL" end
     local req = request or http_request or (syn and syn.request) or (http and http.request)
     if not req then return false, "this executor has no request function" end
-    local payload = { content = text }
+    local payload = type(message) == "table" and message or { content = tostring(message) }
     if ping then payload.allowed_mentions = { parse = { "everyone" } } else payload.allowed_mentions = { parse = {} } end
     local okEnc, body = pcall(function() return game:GetService("HttpService"):JSONEncode(payload) end)
     if not okEnc then return false, "could not encode the message" end
@@ -6678,22 +6718,27 @@ function T3.spinPostHook(text, ping)
     return false, "Discord answered " .. tostring(code or "nothing readable")
 end
 
-function T3.spinSendHook(key, held, slots)
+function T3.spinSendHook(key, held, slots, spun)
     if Config.Spinner.Webhook.Url == "" or not held or #held == 0 then return end
     local kind = Config.Spinner.Kinds[key]
     local items = {}
     for _, i in ipairs(held) do
         local v = slots[i]
-        items[#items + 1] = { name = (kind.display and kind.display[T3.spinNormalize(v)]) or tostring(v), slot = i }
+        items[#items + 1] = {
+            name = (kind.display and kind.display[T3.spinNormalize(v)]) or tostring(v),
+            slot = i,
+            total = (kind.totals and kind.totals[T3.spinNormalize(v)]) or spun or 0,
+        }
     end
-    local ok, why = T3.spinPostHook(T3.spinHookText(LocalPlayer.Name, items), true)
+    local label = key == "bloodline" and "Bloodline" or "Element"
+    local ok, why = T3.spinPostHook(T3.spinHookPayload(LocalPlayer.Name, label, items, spun or 0, os.date()), true)
     print("[EggzySpinner] " .. kind.label .. " webhook: " .. (ok and "sent" or ("not sent, " .. tostring(why))))
 end
 
 function T3.spinHit(key, spun, held, slots)
     local kind = Config.Spinner.Kinds[key]
     print("[EggzySpinner] " .. kind.label .. ": " .. tostring(kind.status))
-    if spun > 0 then pcall(T3.spinSendHook, key, held, slots) end
+    if spun > 0 then pcall(T3.spinSendHook, key, held, slots, spun) end
     if Config.Spinner.SaveOnHit and spun > 0 then
         T3.spinSaveData(key)
     end
@@ -6788,6 +6833,7 @@ function T3.startSpinner(key)
                 end
                 if changed then
                     spun += #sent
+                    T3.spinAddTotals(kind, #sent)
                     fails = 0
                     kind.status = string.format("spun slot %s: %d spun, %d spins left", table.concat(sent, ","), spun, T3.spinCount() or spins)
                 else
@@ -7343,7 +7389,7 @@ do
     hint.Font = Enum.Font.Gotham
     hint.TextSize = 11
     hint.TextColor3 = Theme.TextDim
-    hint.Text = "Paste a Discord webhook URL. When a spinner gets a name you want it posts @everyone <you> has gotten <name> in slot <n>."
+    hint.Text = "Paste a Discord webhook URL. When a spinner gets a name you want it posts @everyone with the name, slot, time and spins used."
     hint.LayoutOrder = 1
     hint.Parent = body
     local box = Instance.new("TextBox")
