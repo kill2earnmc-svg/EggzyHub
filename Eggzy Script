@@ -85,10 +85,10 @@ local function isScrollModel(m)
 end
 
 local Config = {
-    BuildNote = "v1.7.245-rell-farm-captured",
+    BuildNote = "v1.7.246-rell-farm-two-checks",
     -- Shown on the Home page: every 100 tweaks = 1 on the left of the dot, the whole tweak count on the right, 3 digits or more (111 tweaks -> 1.111, 213 -> 2.213, 1250 -> 12.1250).
     -- Counting continues from the old tweak count; add 1 to Tweaks for each tweak made to the hub.
-    Version = { Tweaks = 245 },
+    Version = { Tweaks = 246 },
     Debug = true,
     MapDebug = false,  -- map/region detection prints ([EggzyMap]); off so they do not spam the console
     PanicKey = Enum.KeyCode.End,
@@ -7398,7 +7398,7 @@ closeBtn.MouseButton1Click:Connect(function()
 end)
 
 -- ===================== RELL COINS FARM =====================
--- Toggle on the Auto page. One round = go into a private open-world server, join a village, become kage, then wait until your Rell Coins amount goes up; when it does,
+-- Toggle on the Misc page, under Teleport to Player. One round = go into a private open-world server, join a village, become kage, then wait until your Rell Coins amount goes up; when it does,
 -- it creates a new private server and does the round again. The hub reloads itself after each hop (same queue_on_teleport loader the Boss Collector uses) and the farm continues.
 -- What is known and where it came from:
 --   FROM YOU: the round (private open-world server -> village -> kage -> wait for the amount to rise -> again).
@@ -7423,7 +7423,8 @@ Config.RellFarm = {
     Poll         = 2,      -- seconds between reads of the amount
     LoadWait     = 8,      -- seconds to let a fresh private server load before the village call (uncalibrated)
     VillageWait  = 4,      -- seconds between the village call and the kage call (uncalibrated)
-    KageWait     = 4,      -- seconds after the kage call before the baseline amount is read (uncalibrated)
+    KageWait     = 4,      -- seconds after the kage call before the first amount check (uncalibrated)
+    SecondCheckWait = 5,   -- seconds between the first amount check (the label shows 0 right after loading) and the second one, which is the real amount and the baseline (uncalibrated)
     UnreadableMax = 30,    -- seconds the amount may stay unreadable before the farm stops
     RiseTimeout  = 1800,   -- seconds to wait for the amount to rise before the farm stops (uncalibrated)
     HopWait      = 40,     -- seconds to wait for the teleport after createprivateserver (uncalibrated)
@@ -7528,7 +7529,8 @@ function T3.rellHop(rounds)
     if not q then return "this executor has no queue_on_teleport" end
     local loader, note = T3.findReloadLoader()
     if not loader then return "no reload source for the hub: " .. tostring(note) end
-    local code = 'repeat task.wait() until game:IsLoaded() and game:GetService("Players").LocalPlayer\n' .. loader
+    local code = 'repeat task.wait() until game:IsLoaded() and game:GetService("Players").LocalPlayer\n'
+        .. 'getgenv().EggzyRellFarmResume = ' .. string.format("%d", rounds or 0) .. '\n' .. loader
     if writefile then
         pcall(writefile, R.ResumeFile, table.concat({ tostring(os.time()), tostring(game.JobId), tostring(rounds) }, "|"))
     end
@@ -7579,16 +7581,29 @@ function T3.rellRun(rounds)
         if not sent then say("stopped: " .. why) State.RellFarm = false break end
         say("kage call sent")
         task.wait(R.KageWait)
-        local baseline, t0 = nil, os.clock()
-        while on() and not baseline do
-            local n, reason = T3.rellCoins()
-            if n then baseline = n
-            elseif os.clock() - t0 > R.UnreadableMax then say("stopped: Rell Coins amount not readable: " .. tostring(reason)) State.RellFarm = false
-            else task.wait(1) end
-            if not State.RellFarm then break end
+        -- two checks: the label shows 0 for the first seconds after the server loads (from you), the second read is the real amount you already own and is the baseline
+        local function readAmount()
+            local t0 = os.clock()
+            while on() do
+                local n, reason = T3.rellCoins()
+                if n then return n end
+                if os.clock() - t0 > R.UnreadableMax then
+                    say("stopped: Rell Coins amount not readable: " .. tostring(reason))
+                    State.RellFarm = false
+                    return nil
+                end
+                task.wait(1)
+            end
+            return nil
         end
+        local first = readAmount()
+        if not (on() and first) then break end
+        say("check 1: the amount reads " .. string.format("%.0f", first) .. ", checking again in " .. R.SecondCheckWait .. " s")
+        task.wait(R.SecondCheckWait)
+        if not on() then break end
+        local baseline = readAmount()
         if not (on() and baseline) then break end
-        say("waiting for the amount to rise above " .. string.format("%.0f", baseline))
+        say("check 2: you have " .. string.format("%.0f", baseline) .. " (check 1 read " .. string.format("%.0f", first) .. "), waiting for it to rise")
         local risen = false
         local tw = os.clock()
         while on() and not risen do
@@ -7630,6 +7645,15 @@ end
 -- after a hop: the flag file written by T3.rellHop says this is a continuation
 function T3.rellResume()
     local R = Config.RellFarm
+    local okE, genv = pcall(getgenv)
+    local viaGenv = okE and genv and genv.EggzyRellFarmResume
+    if viaGenv ~= nil then
+        genv.EggzyRellFarmResume = nil
+        if writefile then pcall(writefile, R.ResumeFile, "0") end
+        print("[EggzyRell] resuming after a hop (loader flag), rounds done: " .. tostring(viaGenv))
+        T3.rellStart(tonumber(viaGenv) or 0)
+        return
+    end
     if not (isfile and readfile and isfile(R.ResumeFile)) then return end
     local okR, txt = pcall(readfile, R.ResumeFile)
     if writefile then pcall(writefile, R.ResumeFile, "0") end
@@ -7643,7 +7667,7 @@ function T3.rellResume()
 end
 
 do
-    local card, body = createCard(autoPage, "Rell Coins Farm", 8)
+    local card, body = createCard(miscPage, "Rell Coins Farm", 2)
     createToggle(body, "Rell Coins Farm", 1, function() return State.RellFarm == true end, function(v)
         if v then T3.rellStart(0) else T3.rellStop() end
     end)
