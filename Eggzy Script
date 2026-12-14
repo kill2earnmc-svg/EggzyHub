@@ -1,2 +1,2 @@
-getgenv().EggzyHubReloadUrl = "https://api.obscuravm.com/scripts/3446147253607615792"
-loadstring(game:HttpGet(getgenv().EggzyHubReloadUrl))()
+getgenv().EggzyHubReloadUrl = "https://eggzy-keys.eggzyhub.workers.dev/eggzy"
+loadstring(game:HttpGet("https://eggzy-keys.eggzyhub.workers.dev/eggzy"))()
