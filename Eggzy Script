@@ -1,2 +1,2 @@
-getgenv().EggzyHubReloadUrl = "https://eggzy-keys.eggzyhub.workers.dev/eggzy"
-loadstring(game:HttpGet("https://eggzy-keys.eggzyhub.workers.dev/eggzy"))()
+getgenv().EggzyHubReloadUrl = "https://eggzy-keys.eggzyhuboffical.workers.dev/eggzy"
+loadstring(game:HttpGet("https://eggzy-keys.eggzyhuboffical.workers.dev/eggzy"))()
